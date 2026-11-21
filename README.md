@@ -69,11 +69,10 @@ npm run build        # browser version only: dist/shelf.html
 
 ### Android (phase 1, cloud only)
 
-`mobile/` wraps the same UI with [Capacitor](https://capacitorjs.com). It signs in to Bambu, imports the print history, shows stats and cost, and opens models in 3D. LAN, camera and live status come later (see `docs/MOBILE_PLAN.md`). Needs JDK 21 and the Android SDK:
+`mobile/` wraps the same UI with [Capacitor](https://capacitorjs.com). It signs in to Bambu, imports the print history, shows stats and cost, and opens models in 3D. LAN, camera and live status come later (see `docs/MOBILE_PLAN.md`). Builds run on the build PC:
 
 ```bash
-npm install && npm install --prefix mobile
-cd mobile && npm run apk   # → android/app/build/outputs/apk/debug/app-debug.apk
+mobile/pcbuild-android.sh   # on the Windows build PC (ssh buildpc) → release-android/*.apk
 ```
 
 The "Build Android app" workflow builds the same debug APK on every `v*` tag. Details, signing and testing without a Bambu account are in [`mobile/README.md`](mobile/README.md).

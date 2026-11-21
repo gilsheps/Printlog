@@ -1,0 +1,42 @@
+#!/bin/bash
+# Build the Android debug APK on the Windows build PC (ssh host "buildpc"), not on the Mac.
+# Sends the working tree as it is now (committed + uncommitted, no ignored files) to
+# C:\build\Printlog-android, runs npm ci when a lockfile changed, the quick tests, the
+# mobile web build, cap sync and Gradle, then copies the APK back to <repo>/release-android/.
+# Usage: mobile/pcbuild-android.sh [repo dir]
+#   PRINTLOG_BAMBU_TEST_BASE=http://localhost:8790 mobile/pcbuild-android.sh   # build against the mock (mobile/README.md)
+# PC needs: Node, the Android SDK (ANDROID_HOME) and a JDK 21 in C:\build\tools\jdk-21
+# (Gradle 8.14 can't run on Android Studio's bundled JDK 25).
+set -euo pipefail
+REPO="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+HOST=buildpc; REMOTE='C:\build\Printlog-android'; JDK='C:\build\tools\jdk-21'
+TEST_BASE="${PRINTLOG_BAMBU_TEST_BASE:-}"
+cd "$REPO"
+ssh -o ConnectTimeout=15 "$HOST" "exit 0" 2>/dev/null || { echo "✗ $HOST doesn't answer over ssh" >&2; exit 2; }
+echo "→ sending $(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD) to $HOST:$REMOTE"
+# clear old sources, keep installed packages and Gradle's build output (faster next time)
+ssh "$HOST" "New-Item -ItemType Directory -Force '$REMOTE' | Out-Null
+  Get-ChildItem -Force '$REMOTE' -Exclude node_modules,mobile,.lockhash -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Get-ChildItem -Force '$REMOTE\\mobile' -Exclude node_modules,android,.lockhash -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Get-ChildItem -Force '$REMOTE\\mobile\\android' -Exclude .gradle,app -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Get-ChildItem -Force '$REMOTE\\mobile\\android\\app' -Exclude build -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  exit 0" # (a fresh folder has nothing to clear)
+git ls-files -co --exclude-standard -z | COPYFILE_DISABLE=1 xargs -0 tar --no-xattrs -czf - | ssh "$HOST" "tar -xzf - -C '$REMOTE'"
+ssh "$HOST" "cd '$REMOTE'; \$ErrorActionPreference='Stop'
+  \$h=(Get-FileHash package-lock.json).Hash
+  if (-not (Test-Path node_modules) -or (Get-Content .lockhash -ErrorAction SilentlyContinue) -ne \$h) { npm.cmd ci; if (\$LASTEXITCODE) { exit 1 }; Set-Content .lockhash \$h }
+  \$m=(Get-FileHash mobile\\package-lock.json).Hash
+  if (-not (Test-Path mobile\\node_modules) -or (Get-Content mobile\\.lockhash -ErrorAction SilentlyContinue) -ne \$m) { npm.cmd ci --prefix mobile; if (\$LASTEXITCODE) { exit 1 }; Set-Content mobile\\.lockhash \$m }
+  node test/unit/run.js; if (\$LASTEXITCODE) { exit 1 }
+  cd mobile
+  \$env:PRINTLOG_BAMBU_TEST_BASE='$TEST_BASE'
+  node build.mjs; if (\$LASTEXITCODE) { exit 1 }
+  npx.cmd cap sync android; if (\$LASTEXITCODE) { exit 1 }
+  cd android
+  \$env:JAVA_HOME='$JDK'
+  .\\gradlew.bat assembleDebug --console=plain; if (\$LASTEXITCODE) { exit 1 }"
+mkdir -p release-android
+VER=$(node -p "require('./package.json').version")
+OUT="release-android/PrintLog-$VER-android-debug${TEST_BASE:+-MOCK}.apk"
+scp -q "$HOST:C:/build/Printlog-android/mobile/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT"
+echo "✓ $OUT"; ls -lh "$OUT"

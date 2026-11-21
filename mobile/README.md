@@ -31,7 +31,20 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
 
 ## Build
 
-Needs Node 22, JDK 21 and the Android SDK (platform 36 is downloaded by Gradle).
+Android builds run on the Windows build PC (`ssh buildpc`), not on the Mac:
+
+```bash
+mobile/pcbuild-android.sh      # → release-android/PrintLog-<version>-android-debug.apk (not in git)
+```
+
+It sends the working tree (uncommitted changes too) to `C:\build\Printlog-android`, runs `npm.cmd ci` when a lockfile
+changed, the quick tests, the web build, `cap sync` and Gradle, then copies the APK back. If `buildpc` doesn't answer,
+it stops with an error and doesn't build locally. The PC has the Android SDK (`%ANDROID_HOME%`, from Android Studio)
+and a Temurin JDK 21 in `C:\build\tools\jdk-21`; Android Studio's own JDK 25 is too new for Gradle 8.14.
+Emulator on the PC: AVD `Medium_Phone_API_37.0`, headless (`emulator -avd Medium_Phone_API_37.0 -no-window`),
+on the Windows Hypervisor Platform; screenshots with `adb exec-out screencap -p`.
+
+By hand (any machine with Node 22, JDK 21 and the Android SDK; platform 36 is downloaded by Gradle):
 
 ```bash
 npm install                    # in the repo root (esbuild, three…)
@@ -65,9 +78,9 @@ key and Android won't update over it. For releases on GitHub or Google Play:
 `test/mock-bambu.js` is a fake Bambu Cloud with made-up prints, two printers (P2S and A1) and covers:
 
 ```bash
-python3 fixtures/make_fixtures.py /tmp/fx                 # optional: a 3MF for the "Phone stand" prints
-node mobile/test/mock-bambu.js 8790 /tmp/fx/phone_stand.3mf
-cd mobile && PRINTLOG_BAMBU_TEST_BASE=http://localhost:8790 npm run apk
+PRINTLOG_BAMBU_TEST_BASE=http://localhost:8790 mobile/pcbuild-android.sh   # → release-android/…-MOCK.apk
+# then on the PC (C:\build\Printlog-android): the mock, and the emulator's port forward
+node mobile\test\mock-bambu.js 8790 phone_stand.3mf     # the 3MF is optional: fixtures/make_fixtures.py
 adb reverse tcp:8790 tcp:8790
 ```
 
@@ -75,7 +88,8 @@ Sign in with any email, "email me a code", code `123456`. The test address is co
 `PRINTLOG_BAMBU_TEST_BASE` is set. Plain HTTP is allowed only in debug builds, only to `localhost`
 (`android/app/src/debug/`).
 
-Screenshots from the emulator (Pixel 7, Android 17), against the mock: [`docs/mobile/`](../docs/mobile/).
+Screenshots against the mock: [`docs/mobile/`](../docs/mobile/) (first round, Mac emulator) and
+[`docs/mobile/buildpc/`](../docs/mobile/buildpc/) (the APK built on the PC, in the PC's headless emulator).
 
 ## Early checks (from the plan)
 

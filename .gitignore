@@ -11,3 +11,5 @@ helper/test_*.py
 __pycache__/
 app/oauth.json
 build/go2rtc/
+release-pc/
+release-android/
