@@ -457,6 +457,9 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
 @media (max-width: 760px){
   #app{grid-template-columns:minmax(0,1fr)}
   aside.side{display:none}
+  header.top .logo{cursor:pointer}
+  header.top .logo::after{content:"";width:14px;height:10px;margin-inline-start:6px;background:linear-gradient(currentColor 0 0) top/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 2px no-repeat;color:var(--ink2)}
+  #app.side-open aside.side{display:block;position:fixed;z-index:45;top:0;bottom:0;inset-inline-start:0;width:min(300px,82vw);padding-top:calc(14px + var(--sat, 0px));box-shadow:0 0 40px rgba(0,0,0,.3)}
   header.top{gap:6px;padding:8px 10px}
   header.top .logo{font-size:0;gap:0}
   header.top .btn span{display:none}

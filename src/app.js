@@ -6,6 +6,22 @@ import { renderThumbnail, Viewer, bedLayout } from './render.js';
 import { readSyncFile, importPrints, attach, norm, isGeneric, entryResult } from './sync.js';
 import helperSrc from '../helper/shelf_sync.py';
 import { native, NativeDirHandle, toBlob } from './native.js';
+// the Android app (mobile/, phase 1): cloud only. Folders, LAN, camera, live status and desktop
+// options are hidden there; the settings rows stay in the page because saving reads them.
+const MOBILE = !!(native && native.mobile);
+const hideEl = (el) => { if (el) el.style.display = 'none'; };
+function trimForPhone(box) {
+  if (!MOBILE) return;
+  const seg = $('.seg.modes', box);
+  if (seg) { const h = seg.nextElementSibling; if (h && h.classList.contains('hint')) h.textContent = _t('בטלפון PrintLog מתחבר דרך הענן של Bambu ומייבא את היסטוריית ההדפסות. חיבור ברשת הביתית, מצלמה וסטטוס חי יגיעו בהמשך.'); hideEl(seg); }
+  for (const id of ['oautoupd', 'onotify', 'ologin', 'otray']) { const i = $('#' + id, box); hideEl(i && i.closest('label')); }
+  hideEl($('.alert-opts', box));
+  hideEl($('[data-checkupd]', box));
+  if (!native.sync.prefetch) { const i = $('#oautomodels', box); hideEl(i && i.closest('label')); } // models download when a print is opened
+  // Google Drive archive and the models folder: from the folder row back to the section title
+  const lib = $('[data-changelib]', box);
+  for (let el = lib && lib.closest('.acct'); el; ) { const prev = el.previousElementSibling; hideEl(el); if (el.classList.contains('section-title')) break; el = prev; }
+}
 import { renderStats, costSettings, hasPrices, money, printCostText } from './stats.js';
 import { costOfPrint } from '../app/cost.js';
 
@@ -257,6 +273,7 @@ function welcomeApp(root) {
       <div class="w2-foot">${[['he', 'עברית'], ['en', 'English']].map(([k, l]) => `<button class="w2-lang ${getLang() === k ? 'on' : ''}" data-wlang="${k}">${l}</button>`).join('')}</div>
     </div>
   </section>`;
+    if (MOBILE) { hideEl($('#pick')); hideEl($('.w2-or')); }
     if (email && $('#wemail')) $('#wemail').value = email;
     const f = $('#wcode') || $('#wemail');
     if (f) f.focus();
@@ -755,6 +772,7 @@ async function nativeSettings() {
     <div class="actions" style="margin-top:16px"><button class="btn primary" data-save>שמור</button><button class="btn" data-close>סגור</button><span style="margin-inline-start:auto;color:var(--ink3);font-size:12px;align-self:center">גרסה ${esc(st.version || '')}</span>${S.updateAvail ? _t`<button class="btn small upd-btn" data-doupd>עדכן לגרסה ${esc(S.updateAvail.latest)}</button>` : _t`<button class="btn small ghost" data-checkupd>בדוק עדכונים</button>`}</div>
     ${native.wipe ? _t`<div class="hint" style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">רוצה להסיר את PrintLog לגמרי? <button class="btn small ghost danger" data-wipe>מחק את כל הנתונים של PrintLog</button></div>` : ''}
   </div>`;
+    trimForPhone(box);
     if (native.sync.modelsSize) native.sync.modelsSize().then((b) => { const e = $('[data-msize]', box); if (e && b) e.textContent = _t`(${fmtBytes(b)} שמורים)`; }).catch(() => {});
   };
   const collect = () => {
@@ -1089,10 +1107,16 @@ function renderShell() {
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem('shelf-theme', next); } catch { }
   };
+  if (MOBILE) hideEl($('#addfiles').closest('label')); // no local library on the phone yet
   $('#addfiles').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
 
   $('#ppill').onclick = () => (native && native.sync.printer && S.sync && Object.keys(S.sync.printers || {}).length ? printerScreen() : printerDialog());
   $('#settings').onclick = () => printerDialog();
+  // narrow screens (the phone, a small window): the sidebar is hidden; the logo opens it as a drawer
+  const narrow = () => matchMedia('(max-width:760px)').matches;
+  $('header.top .logo').onclick = () => { if (narrow()) $('#app').classList.toggle('side-open'); };
+  $('#side').addEventListener('click', (e) => { if (e.target.closest('button')) $('#app').classList.remove('side-open'); });
+  $('#main').addEventListener('click', () => $('#app').classList.remove('side-open'));
   markSettingsUpdate();
   if (native && native.onOpenSettings) native.onOpenSettings(() => printerDialog());
   if (!document.__settingsKey) { document.__settingsKey = 1; document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === ',' && !(native && navigator.platform.startsWith('Mac'))) { e.preventDefault(); printerDialog(); } }); }
@@ -1337,7 +1361,7 @@ async function onCloudBtn(id) {
 S.dl = new Map(); // print key -> { state: queued | dl | done | error, p }
 S.dlDone = new Set();
 function dlKey(it) {
-  if (!native || !native.sync.prefetch) return '';
+  if (!native || !native.sync.fetchModel) return ''; // the phone has no background queue: it downloads when a print is opened
   // Bambu Cloud prints, and prints seen only on the LAN (their file may still be on the printer)
   const e = it.runs.map((r) => r.entry).find((x) => x && /^cloud-/.test(x.key || '')) || it.runs.map((r) => r.entry).find((x) => x && /^live-/.test(x.key || ''));
   return e ? e.key : '';
@@ -1347,7 +1371,7 @@ function dlState(it, k) {
   if (s) return s;
   const e = it.runs.map((r) => r.entry).find((x) => x && x.key === k);
   if (e && e.modelGone) return { state: 'error', error: e.modelError, gone: true };
-  return { state: S.autoModels === false ? 'off' : 'queued' };
+  return { state: S.autoModels === false || !native.sync.prefetch ? 'off' : 'queued' };
 }
 const dlClass = (s) => ({ queued: 'pending', off: 'pending', dl: 'dl', error: 'nofile', done: 'dl' }[s.state] || '');
 const dlLabel = (s) => (s.state === 'dl' || s.state === 'done' ? (s.p != null ? _t`מוריד ${Math.round((s.p || 0) * 100)}%` : _t('מוריד…')) : s.state === 'error' ? (s.gone ? _t('לא נמצא קובץ') : _t('הקובץ לא זמין כרגע')) : s.state === 'off' ? _t('לחץ להורדה') : _t('ממתין להורדה'));

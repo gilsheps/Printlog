@@ -1,0 +1,399 @@
+// PrintLog on Android (Capacitor): the same `window.shelfNative` interface that app/preload.js
+// gives the desktop window, implemented in the WebView. Phase 1 is cloud only: Bambu sign-in,
+// print history, covers, stats/cost and on-demand 3D models. Everything else is left out of
+// the object, and the UI hides what it can't find (no folders, LAN, camera, live status, Drive).
+// It runs before the UI bundle (see mobile/build.mjs), so `native` is set when src/native.js loads.
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import cloudLib from '../../app/bambu-cloud.js';
+import i18n from '../../app/i18n.js';
+
+const { BambuCloud, taskToEntry, addPrint, foldLive, nowIso, parseT, AuthExpired, OUT_NAME } = cloudLib;
+const { _t } = i18n;
+const IS_NATIVE = Capacitor.isNativePlatform();
+const VERSION = typeof __VERSION__ !== 'undefined' ? __VERSION__ : '0.0.0';
+// tests only: a mock Bambu server (set PRINTLOG_BAMBU_TEST_BASE when building; empty in real builds)
+const TEST_BASE = typeof __BAMBU_TEST_BASE__ !== 'undefined' ? __BAMBU_TEST_BASE__ : '';
+
+/* ---------------- native HTTP (Bambu's API sends no CORS headers for a WebView) */
+const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const jsonOr = (b) => { if (typeof b !== 'string') return b; try { return JSON.parse(b); } catch { return b; } };
+// a fetch() look-alike over CapacitorHttp: enough of Response for BambuCloud and the downloads below
+async function nativeFetch(url, o = {}) {
+  if (!IS_NATIVE) return fetch(url, o); // in a desktop browser (development / tests)
+  const binary = o.binary;
+  const r = await CapacitorHttp.request({
+    url, method: o.method || 'GET', headers: o.headers || {},
+    data: o.body == null ? undefined : jsonOr(o.body),
+    responseType: binary ? 'blob' : 'text',
+    connectTimeout: o.timeout || 12000, readTimeout: o.timeout || 12000,
+  });
+  const hdr = {};
+  for (const [k, v] of Object.entries(r.headers || {})) hdr[k.toLowerCase()] = v;
+  const raw = r.data;
+  return {
+    ok: r.status >= 200 && r.status < 300, status: r.status,
+    headers: {
+      get: (k) => { const v = hdr[String(k).toLowerCase()]; return v == null ? null : Array.isArray(v) ? v.join(', ') : String(v); },
+      getSetCookie: () => { const v = hdr['set-cookie']; return v == null ? [] : Array.isArray(v) ? v : String(v).split(/,(?=\s*[\w-]+=)/); },
+    },
+    text: async () => (typeof raw === 'string' ? raw : JSON.stringify(raw == null ? '' : raw)),
+    arrayBuffer: async () => (typeof raw === 'string' ? toBytes(raw).buffer : new ArrayBuffer(0)),
+  };
+}
+const cloudFor = (c) => new BambuCloud(c.cloud ? c.cloud.region : 'global', c.cloud ? c.cloud.token || '' : '', { fetch: (u, o = {}) => nativeFetch(u, { ...o, signal: undefined }), testBase: TEST_BASE });
+
+/* ---------------- files: a small file system in IndexedDB (the library's .shelf data, covers, models) */
+// paths are the desktop's relative paths; '@models/…' lives in .shelf/models like on the desktop
+const mapRel = (rel) => {
+  rel = String(rel || '').replace(/^\/+|\/+$/g, '');
+  if (rel === '@models' || rel.startsWith('@models/')) return ('.shelf/models/' + rel.slice(8)).replace(/\/$/, '');
+  if (rel.startsWith('@')) throw new Error('not available on the phone');
+  if (rel.split('/').includes('..')) throw new Error('outside library');
+  return rel;
+};
+let dbp = null;
+const db = () => dbp || (dbp = new Promise((res, rej) => {
+  const q = indexedDB.open('printlog-fs', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('files');
+  q.onsuccess = () => res(q.result);
+  q.onerror = () => rej(q.error);
+}));
+const tx = async (mode, fn) => {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction('files', mode);
+    const st = t.objectStore('files');
+    let out;
+    Promise.resolve(fn(st)).then((v) => { out = v; });
+    t.oncomplete = () => res(out);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+};
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const under = (p) => (p ? IDBKeyRange.bound(p + '/', p + '/￿') : null);
+let lastMtime = 0;
+const mtimeNow = () => (lastMtime = Math.max(Date.now(), lastMtime + 1)); // readers detect a change by mtime
+const vfs = {
+  async list(rel) {
+    const p = mapRel(rel);
+    const keys = await tx('readonly', (st) => req(p ? st.getAllKeys(under(p)) : st.getAllKeys()));
+    const out = new Map();
+    for (const k of keys) {
+      const rest = p ? k.slice(p.length + 1) : k;
+      const i = rest.indexOf('/');
+      const name = i < 0 ? rest : rest.slice(0, i);
+      if (!name) continue;
+      out.set(name, out.get(name) || i >= 0);
+    }
+    // a directory marker ("dir" entry) is a directory too
+    const vals = await tx('readonly', (st) => Promise.all([...out.keys()].filter((n) => !out.get(n)).map((n) => req(st.get(p ? p + '/' + n : n)).then((v) => [n, v]))));
+    for (const [n, v] of vals) if (v && v.dir) out.set(n, true);
+    return [...out].map(([name, dir]) => ({ name, dir }));
+  },
+  async stat(rel) {
+    const p = mapRel(rel);
+    if (!p) return { size: 0, mtime: 0, dir: true };
+    const v = await tx('readonly', (st) => req(st.get(p)));
+    if (v) return { size: v.dir ? 0 : v.size, mtime: v.mtime, dir: !!v.dir };
+    const n = await tx('readonly', (st) => req(st.count(under(p))));
+    return n ? { size: 0, mtime: 0, dir: true } : null;
+  },
+  async read(rel) {
+    const v = await tx('readonly', (st) => req(st.get(mapRel(rel))));
+    if (!v || v.dir) throw new DOMException('not found', 'NotFoundError');
+    return v.data.slice(0);
+  },
+  async write(rel, data) {
+    const u = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const buf = u.slice().buffer;
+    await tx('readwrite', (st) => req(st.put({ data: buf, size: buf.byteLength, mtime: mtimeNow() }, mapRel(rel))));
+  },
+  async mkdir(rel) {
+    const p = mapRel(rel);
+    if (!p) return;
+    const parts = p.split('/');
+    await tx('readwrite', async (st) => {
+      for (let i = 1; i <= parts.length; i++) {
+        const k = parts.slice(0, i).join('/');
+        if (!(await req(st.get(k)))) st.put({ dir: true, mtime: mtimeNow() }, k);
+      }
+    });
+  },
+  async remove(rel) {
+    const p = mapRel(rel);
+    // like the desktop: only the app's own data may be deleted
+    if (!(p === '.shelf' || p.startsWith('.shelf/'))) throw new Error('refusing to delete outside .shelf');
+    await tx('readwrite', (st) => { st.delete(p); st.delete(under(p)); });
+  },
+};
+const readJson = async (rel) => { try { return JSON.parse(new TextDecoder().decode(await vfs.read(rel))); } catch { return null; } };
+const writeJson = (rel, o) => vfs.write(rel, new TextEncoder().encode(JSON.stringify(o, null, 1)));
+
+/* ---------------- settings; the Bambu token goes to the phone's secure storage (Android Keystore) */
+const SecureStore = registerPlugin('SecureStore');
+const CFG_KEY = 'printlog-cfg';
+const secret = {
+  async get() {
+    if (!IS_NATIVE) return localStorage.getItem('printlog-dev-token') || ''; // browser development only
+    try { return (await SecureStore.get({ key: 'bambuToken' })).value || ''; } catch { return ''; }
+  },
+  async set(v) {
+    if (!IS_NATIVE) { if (v) localStorage.setItem('printlog-dev-token', v); else localStorage.removeItem('printlog-dev-token'); return; }
+    if (v) await SecureStore.set({ key: 'bambuToken', value: v }); else await SecureStore.remove({ key: 'bambuToken' }).catch(() => {});
+  },
+};
+let CFG = null;
+function loadCfg() {
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch { }
+  c.options = { notify: false, intervalMin: 10, ...(c.options || {}) };
+  if (!c.options.lang) c.options.lang = /^he\b/i.test(navigator.language || '') ? 'he' : 'en';
+  c.mode = c.mode === 'cloud' ? 'cloud' : 'off'; // phase 1: cloud or nothing
+  c.printers = c.printers || [];
+  return c;
+}
+const cfg = () => CFG || (CFG = loadCfg());
+async function saveCfg(c) {
+  CFG = c;
+  const copy = JSON.parse(JSON.stringify(c));
+  if (copy.cloud) delete copy.cloud.token; // never in localStorage
+  localStorage.setItem(CFG_KEY, JSON.stringify(copy));
+  if (c.cloud) await secret.set(c.cloud.token || '');
+}
+const tokenReady = (async () => { const c = cfg(); if (c.cloud) c.cloud.token = await secret.get(); })();
+i18n.setLang(cfg().options.lang); // texts made here (errors) come out in the UI's language
+
+/* ---------------- the print list (.shelf/printer-sync.json), same format as the desktop engine */
+const OUT = '.shelf/' + OUT_NAME;
+const syncListeners = [];
+let out = null;
+async function openOut() {
+  const d = (await readJson(OUT)) || {};
+  out = { schema: 1, helper: {}, printers: {}, prints: Array.isArray(d.prints) ? d.prints : [] };
+  if (d.idsVer) out.idsVer = d.idsVer;
+  out.helper = { version: 'app', app: true, mode: cfg().mode, host: 'android', started: nowIso() };
+  for (const c of out.prints.filter((p) => p.source === 'cloud')) foldLive(out.prints, c);
+  return out;
+}
+async function writeOut(kw) {
+  if (!out) return;
+  if (kw) Object.assign(out.helper, kw);
+  out.helper.written = nowIso();
+  await writeJson(OUT, out);
+  for (const cb of syncListeners) { try { cb(); } catch { } }
+}
+
+/* ---------------- history from Bambu Cloud: at start, when the app comes back, every few minutes while it is open */
+let timer = null, busy = null, cfMisses = 0, lastRun = 0;
+async function syncHistory() {
+  const c = cfg();
+  const cloud = cloudFor(c);
+  const printers = Object.fromEntries((c.printers || []).map((p) => [p.serial, p]));
+  const known = out.idsVer === 2 ? new Set(out.prints.filter((p) => (p.key || '').startsWith('cloud-')).map((p) => p.key.slice(6))) : new Set();
+  const tasks = await cloud.tasks(known);
+  out.idsVer = 2;
+  let n = 0;
+  for (const t of tasks) { const e = taskToEntry(t, printers); if (e && addPrint(out.prints, e)) n++; }
+  await cacheCovers().catch(() => {}); // before the list is written, like the desktop, so the cards show them
+  await writeOut({ lastSync: nowIso(), lastError: '', needsLogin: false, cloudTasks: tasks.length });
+  return n;
+}
+function loopHistory() {
+  if (busy) return busy;
+  clearTimeout(timer);
+  const c = cfg();
+  if (!out || c.mode !== 'cloud' || !c.cloud || !c.cloud.token) return Promise.resolve({ ok: false, skipped: true });
+  busy = (async () => {
+    let next = Math.max(2, c.options.intervalMin || 10) * 60000;
+    try {
+      const n = await syncHistory();
+      cfMisses = 0;
+      return { ok: true, added: n };
+    } catch (e) {
+      if (e && e.cf) { if (++cfMisses >= 2) await writeOut({ lastError: e.message }); next = 60000; }
+      else { cfMisses = 0; await writeOut({ lastError: e.message, needsLogin: e instanceof AuthExpired }); next = e instanceof AuthExpired ? 6 * 3600000 : 300000; }
+      return { ok: false, error: e.message };
+    } finally {
+      busy = null;
+      lastRun = Date.now();
+      if (!document.hidden) timer = setTimeout(loopHistory, next);
+    }
+  })();
+  return busy;
+}
+// nothing runs while the app is in the background; coming back after a while refreshes the history
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { clearTimeout(timer); timer = null; return; }
+  if (Date.now() - lastRun > 5 * 60000) loopHistory(); else if (!timer && !busy) timer = setTimeout(loopHistory, 5 * 60000);
+});
+
+// keep a copy of Bambu's cover images (the links expire, and it works offline)
+async function cacheCovers() {
+  const todo = out.prints.filter((p) => p.cover && !p.coverFile && !(p.coverTries >= 3));
+  if (!todo.length) return;
+  for (let i = 0; i < todo.length; i += 6) {
+    await Promise.all(todo.slice(i, i + 6).map(async (p) => {
+      try {
+        const r = await nativeFetch(p.cover, { binary: true, timeout: 20000 });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const type = r.headers.get('content-type') || '';
+        const ext = /webp/.test(type) ? 'webp' : /jpe?g/.test(type) ? 'jpg' : 'png';
+        const name = `${p.key.replace(/[^\w-]/g, '_')}.${ext}`;
+        await vfs.write('.shelf/covers/' + name, new Uint8Array(await r.arrayBuffer()));
+        p.coverFile = 'covers/' + name;
+      } catch { p.coverTries = (p.coverTries || 0) + 1; }
+    }));
+  }
+}
+
+/* ---------------- 3D model of a print, downloaded when it is opened (no background queue on the phone) */
+const modelGroup = (e) => (e.instanceId && e.instanceId !== '0' ? 'i' + e.instanceId : e.profileId && e.profileId !== '0' && e.designId ? 'i' + e.profileId : e.modelId ? 'm' + e.modelId : '');
+const inflight = new Map();
+async function doFetchModel(key) {
+  const c = cfg();
+  if (!out) throw new Error(_t('הסנכרון לא פועל'));
+  const e = out.prints.find((p) => p.key === key || (p.aliasKeys || []).includes(key));
+  if (!e) throw new Error(_t('ההדפסה לא נמצאה'));
+  const has = async (p) => p.modelFile && (await vfs.stat(p.modelFile));
+  if (await has(e)) return { path: e.modelFile, reused: true };
+  const g = modelGroup(e);
+  for (const p of out.prints) if (p !== e && g && modelGroup(p) === g && (await has(p))) { e.modelFile = p.modelFile; await writeOut(); return { path: e.modelFile, reused: true }; }
+  if (e.modelGone) throw new Error(e.modelError || _t('אין קובץ ב-Bambu'));
+  if (!/^cloud-/.test(e.key)) throw new Error(_t('אין גישה לזיכרון של המדפסת הזו'));
+  if (!c.cloud || !c.cloud.token) throw new Error(_t('צריך להתחבר ל-Bambu בהגדרות'));
+  let url, name, bytes;
+  try {
+    ({ url, name } = await cloudFor(c).modelUrl(e, () => {}));
+    const r = await nativeFetch(url, { binary: true, timeout: 10 * 60000 });
+    if (!r.ok) throw new Error(_t`ההורדה נכשלה (HTTP ${r.status})`);
+    bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(_t('הקובץ שהתקבל הוא לא 3MF'));
+  } catch (err) {
+    // like the desktop: two tries, then the card stops offering a file (a Cloudflare block doesn't count)
+    if (!(err && err.cf)) { e.modelTries = (e.modelTries || 0) + 1; e.modelError = err.message; if (e.modelTries >= 2) e.modelGone = true; await writeOut(); }
+    throw err;
+  }
+  const ext = /\.gcode\.3mf(\?|$)/i.test(url) ? '.gcode.3mf' : '.3mf';
+  const base = String(name || e.design || e.title || `print-${e.key}`).replace(/\.(gcode\.)?3mf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 100) || 'model';
+  let file = `@models/${base}${ext}`;
+  for (let i = 2; ; i++) { const st = await vfs.stat(file); if (!st || st.size === bytes.length) break; file = `@models/${base} (${i})${ext}`; }
+  await vfs.write(file, bytes);
+  e.modelFile = file;
+  await writeOut();
+  return { path: file, size: bytes.length };
+}
+
+/* ---------------- sign-in (same steps as Engine.login / verify / finishLogin on the desktop) */
+let pending = null;
+const devicesToPrinters = (c, list) => {
+  const byS = Object.fromEntries((c.printers || []).map((p) => [p.serial, p]));
+  for (const d of list) byS[d.dev_id] = { ...(byS[d.dev_id] || {}), serial: d.dev_id, name: d.name || d.dev_id, model: d.dev_product_name || d.dev_model_name || '' };
+  return Object.values(byS);
+};
+async function finishLogin(cloud, email, token) {
+  cloud.token = token;
+  const c = cfg();
+  c.cloud = { email, region: cloud.region, token, user: await cloud.userId(), saved: nowIso() };
+  c.printers = devicesToPrinters(c, await cloud.devices());
+  c.mode = 'cloud';
+  pending = null;
+  await saveCfg(c);
+  if (!out) await openOut();
+  out.helper.mode = 'cloud';
+  loopHistory();
+  return { ok: true };
+}
+async function login({ email, password, region, codeOnly }) {
+  const cloud = cloudFor({ cloud: { region: region || 'global' } });
+  try {
+    if (codeOnly) {
+      if (!email) return { error: _t('צריך למלא מייל') };
+      await cloud.sendEmailCode(email); pending = { cloud, email }; return { need: 'code' };
+    }
+    const j = await cloud.loginPassword(email, password);
+    if (j.accessToken) return finishLogin(cloud, email, j.accessToken);
+    if (j.loginType === 'verifyCode') { await cloud.sendEmailCode(email); pending = { cloud, email }; return { need: 'code' }; }
+    if (j.loginType === 'tfa') { pending = { cloud, email, tfaKey: j.tfaKey }; return { need: 'tfa' }; }
+    return { error: _t('תגובה לא מוכרת מהענן') };
+  } catch (e) { return { error: e.message }; }
+}
+async function verify({ step, code }) {
+  const p = pending;
+  if (!p) return { error: _t('צריך להתחיל את ההתחברות מחדש') };
+  try {
+    const token = step === 'tfa' ? await p.cloud.loginTfa(p.tfaKey, code) : await p.cloud.loginCode(p.email, code);
+    if (!token) return { error: _t('ההתחברות נכשלה') };
+    return finishLogin(p.cloud, p.email, token);
+  } catch (e) { return { error: e.message }; }
+}
+
+/* ---------------- the interface */
+const publicState = () => {
+  const c = cfg();
+  return {
+    version: VERSION, platform: 'android', lang: c.options.lang, library: 'PrintLog', libraryInternal: true, mode: c.mode, archiveDir: '',
+    cloud: c.cloud ? { email: c.cloud.email, region: c.cloud.region, loggedIn: !!c.cloud.token } : null,
+    printers: c.printers.map((p) => ({ serial: p.serial, name: p.name, model: p.model, ip: '', access_code: '' })),
+    options: { ...c.options },
+  };
+};
+const LIB = { path: 'PrintLog', name: 'Bambu Cloud', internal: true };
+async function start() { await tokenReady; if (cfg().library) { await openOut(); loopHistory(); } }
+const started = start();
+
+window.shelfNative = {
+  mobile: true, // the UI hides folders, LAN, camera, live status, Google Drive and desktop-only options
+  lang: cfg().options.lang,
+  fs: vfs,
+  gdrive: { status: async () => ({ available: false, connected: false, email: '' }) },
+  getLibrary: async () => { await started; return cfg().library ? LIB : null; },
+  useCloud: async () => {
+    await started;
+    const c = cfg();
+    c.library = true;
+    if (c.mode === 'off' && c.cloud && c.cloud.token) c.mode = 'cloud';
+    await saveCfg(c);
+    if (!out) await openOut();
+    loopHistory();
+    return LIB;
+  },
+  sync: {
+    getState: async () => { await started; return publicState(); },
+    setConfig: async (patch) => {
+      await started;
+      const c = cfg();
+      if (patch.mode) c.mode = patch.mode === 'off' ? 'off' : 'cloud';
+      if (patch.options) {
+        // keep only what the phone uses (the settings screen also sends desktop options it hides here)
+        const { openAtLogin, closeToTray, timelapse, timelapseDelete, autoModels, autoMatch, autoUpdate, ...o } = patch.options;
+        c.options = { ...c.options, ...o };
+        if (o.lang) i18n.setLang(o.lang);
+      }
+      await saveCfg(c);
+      if (out) { out.helper.mode = c.mode; loopHistory(); }
+      return publicState();
+    },
+    login: async (a) => { await started; return login(a); },
+    verify: (a) => verify(a),
+    logout: async () => {
+      const c = cfg();
+      if (c.cloud) delete c.cloud.token;
+      await secret.set('');
+      await saveCfg(c);
+      clearTimeout(timer);
+      return publicState();
+    },
+    syncNow: async () => { await started; return loopHistory(); },
+    fetchModel: async (key) => {
+      try {
+        if (!inflight.has(key)) inflight.set(key, doFetchModel(key).finally(() => inflight.delete(key)));
+        return { ok: true, ...(await inflight.get(key)) };
+      } catch (e) { return { ok: false, error: e.message }; }
+    },
+    modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0),
+  },
+  // links open in the phone's browser (Capacitor hands any outside address to Android)
+  openUrl: async (url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) window.location.href = url; },
+  onSync: (cb) => { syncListeners.push(cb); },
+};

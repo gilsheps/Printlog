@@ -654,5 +654,6 @@
  "הקובץ לא זמין כרגע": "File not available right now",
  "הקובץ לא נמצא בזיכרון המדפסת": "The file wasn't found on the printer's storage",
  "המדפסת לא זמינה ברשת המקומית כרגע": "The printer isn't reachable on the local network right now",
- "אין גישה לזיכרון של המדפסת הזו": "This printer's storage can't be reached"
+ "אין גישה לזיכרון של המדפסת הזו": "This printer's storage can't be reached",
+ "בטלפון PrintLog מתחבר דרך הענן של Bambu ומייבא את היסטוריית ההדפסות. חיבור ברשת הביתית, מצלמה וסטטוס חי יגיעו בהמשך.": "On the phone, PrintLog connects through Bambu Cloud and imports your print history. Home network (LAN), camera and live status come later."
 }

@@ -67,11 +67,23 @@ npm run dist:win     # build for Windows (on Windows)
 npm run build        # browser version only: dist/shelf.html
 ```
 
+### Android (phase 1, cloud only)
+
+`mobile/` wraps the same UI with [Capacitor](https://capacitorjs.com). It signs in to Bambu, imports the print history, shows stats and cost, and opens models in 3D. LAN, camera and live status come later (see `docs/MOBILE_PLAN.md`). Needs JDK 21 and the Android SDK:
+
+```bash
+npm install && npm install --prefix mobile
+cd mobile && npm run apk   # → android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The "Build Android app" workflow builds the same debug APK on every `v*` tag. Details, signing and testing without a Bambu account are in [`mobile/README.md`](mobile/README.md).
+
 ## Layout
 
 | Folder | What's in it |
 |---|---|
 | `src/` | The UI (HTML/JS, three.js) — shared by both the app and the browser version |
-| `app/` | The Electron app: window, tray, file permissions, the sync engine (`engine.js`), camera (`camera.js`) |
+| `app/` | The Electron app: window, tray, file permissions, the sync engine (`engine.js`), camera (`camera.js`). `bambu-cloud.js` (the Bambu Cloud client) is shared with the phone app |
+| `mobile/` | The Android app (Capacitor): `src/native-mobile.js` gives the UI the same `native` interface as `app/preload.js` |
 | `helper/shelf_sync.py` | A standalone sync helper (Python) for the browser version |
-| `.github/workflows/` | Automated builds for Mac and Windows |
+| `.github/workflows/` | Automated builds for Mac and Windows (`build.yml`) and Android (`android.yml`) |

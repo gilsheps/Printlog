@@ -1,0 +1,55 @@
+name: Build Android app
+
+# The phone app (mobile/, Capacitor). Separate from build.yml so a problem here never blocks the
+# desktop release. For now it builds a debug APK (installable, signed with a throwaway debug key)
+# and keeps it as a workflow artifact; it is not attached to the GitHub Release.
+# Release signing (see mobile/README.md): add ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD /
+# ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD secrets and switch to `assembleRelease` with a signingConfig.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install (desktop renderer + Capacitor)
+        run: |
+          npm ci
+          npm ci --prefix mobile
+      - name: Quick tests
+        run: node test/unit/run.js
+      - name: Build web + sync Android project
+        working-directory: mobile
+        run: |
+          node build.mjs
+          npx cap sync android
+      - name: Debug APK
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon --console=plain
+      - id: ver
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Name the APK
+        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "PrintLog-${{ steps.ver.outputs.v }}-android-debug.apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: PrintLog-android
+          path: PrintLog-*-android-debug.apk
+          if-no-files-found: error

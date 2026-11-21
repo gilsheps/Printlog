@@ -1,0 +1,11 @@
+{
+  "appId": "com.gilsheps.printlog",
+  "appName": "PrintLog",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": { "enabled": false }
+  }
+}
