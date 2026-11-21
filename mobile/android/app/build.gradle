@@ -21,10 +21,10 @@ def releaseStore = signingValue('ANDROID_KEYSTORE_FILE')
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "com.gilsheps.printlog"
+    namespace = "com.threedsheps.printlog"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.gilsheps.printlog"
+        applicationId "com.threedsheps.printlog"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // same version as the desktop app (the root package.json): 1.1.32 -> versionCode 10132

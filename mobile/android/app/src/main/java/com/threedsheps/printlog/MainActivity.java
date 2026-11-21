@@ -1,4 +1,4 @@
-package com.gilsheps.printlog;
+package com.threedsheps.printlog;
 
 import android.os.Bundle;
 
