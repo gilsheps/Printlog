@@ -88,7 +88,7 @@ Screenshots from the emulator (Pixel 7, Android 17), against the mock: [`docs/mo
   (origin `https://localhost`). So live status in phase 1 probably needs **no native plugin**: the same login as on
   8883 (`u_<uid>` + token) over a WebSocket. Not built yet. First check it with a real token, then decide. The LAN
   (phase 2) still needs a native TLS socket, because the printer only speaks MQTT/TLS on 8883.
-- **App size**: debug APK ≈ 5.0 MB. The web bundle (UI + Three.js + 3MF parser) is 1.38 MB, of which the phone's
+- **App size**: debug APK ≈ 4.6 MB. The web bundle (UI + Three.js + 3MF parser) is 1.38 MB, of which the phone's
   native layer is 175 KB (mostly the shared English dictionary). The rest is Capacitor/AndroidX code; a minified
   release build will be smaller. Three.js is not a size problem.
 - **H.265 for RTSP cameras**: not checked (phase 2).
