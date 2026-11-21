@@ -1,5 +1,23 @@
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../../package.json')).version
 
+// Release signing (the Google Play upload key). Nothing secret is in git: the values come from
+// environment variables, or from mobile/android/keystore.properties (gitignored) with the same names
+// in camelCase. A password can be given directly or as a file holding it (*_PASSWORD_FILE).
+//   ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD[_FILE], ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD[_FILE]
+// Without them, release builds are left unsigned (and pcbuild-android.sh refuses them); debug builds don't change.
+def ksProps = new Properties()
+def ksPropsFile = rootProject.file('keystore.properties')
+if (ksPropsFile.exists()) ksPropsFile.withInputStream { ksProps.load(it) }
+def signingValue = { String env ->
+    def camel = env.toLowerCase().split('_').with { parts -> parts[0] + parts.drop(1).collect { it.capitalize() }.join('') }.replaceFirst('^android', '')
+    camel = camel[0].toLowerCase() + camel.substring(1)
+    def v = System.getenv(env) ?: ksProps.getProperty(camel)
+    if (v) return v
+    def f = System.getenv(env + '_FILE') ?: ksProps.getProperty(camel + 'File')
+    return f ? new File(f).text.trim() : null
+}
+def releaseStore = signingValue('ANDROID_KEYSTORE_FILE')
+
 apply plugin: 'com.android.application'
 
 android {
@@ -19,8 +37,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseStore) {
+            release {
+                storeFile file(releaseStore)
+                storePassword signingValue('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias signingValue('ANDROID_KEY_ALIAS') ?: 'upload'
+                keyPassword signingValue('ANDROID_KEY_PASSWORD') ?: signingValue('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (releaseStore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

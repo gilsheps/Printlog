@@ -1,16 +1,22 @@
 #!/bin/bash
-# Build the Android debug APK on the Windows build PC (ssh host "buildpc"), not on the Mac.
+# Build the Android app on the Windows build PC (ssh host "buildpc"), not on the Mac:
+# the debug APK, or with --release the signed AAB for Google Play.
 # Sends the working tree as it is now (committed + uncommitted, no ignored files) to
 # C:\build\Printlog-android, runs npm ci when a lockfile changed, the quick tests, the
-# mobile web build, cap sync and Gradle, then copies the APK back to <repo>/release-android/.
-# Usage: mobile/pcbuild-android.sh [repo dir]
+# mobile web build, cap sync and Gradle, then copies the result back to <repo>/release-android/.
+# Usage: mobile/pcbuild-android.sh [--release] [repo dir]
+#   --release: bundleRelease, signed with the upload key in C:\build\keys (printlog-upload.jks +
+#   printlog-upload.txt, its password). The password stays on the PC: Gradle reads it from the file.
 #   PRINTLOG_BAMBU_TEST_BASE=http://localhost:8790 mobile/pcbuild-android.sh   # build against the mock (mobile/README.md)
 # PC needs: Node, the Android SDK (ANDROID_HOME) and a JDK 21 in C:\build\tools\jdk-21
 # (Gradle 8.14 can't run on Android Studio's bundled JDK 25).
 set -euo pipefail
+RELEASE=; if [ "${1:-}" = "--release" ]; then RELEASE=1; shift; fi
 REPO="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 HOST=buildpc; REMOTE='C:\build\Printlog-android'; JDK='C:\build\tools\jdk-21'
 TEST_BASE="${PRINTLOG_BAMBU_TEST_BASE:-}"
+KEYS='C:\build\keys'
+[ -n "$RELEASE" ] && [ -n "$TEST_BASE" ] && { echo "✗ a release build can't point at the mock (unset PRINTLOG_BAMBU_TEST_BASE)" >&2; exit 2; }
 cd "$REPO"
 ssh -o ConnectTimeout=15 "$HOST" "exit 0" 2>/dev/null || { echo "✗ $HOST doesn't answer over ssh" >&2; exit 2; }
 echo "→ sending $(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD) to $HOST:$REMOTE"
@@ -34,9 +40,22 @@ ssh "$HOST" "cd '$REMOTE'; \$ErrorActionPreference='Stop'
   npx.cmd cap sync android; if (\$LASTEXITCODE) { exit 1 }
   cd android
   \$env:JAVA_HOME='$JDK'
-  .\\gradlew.bat assembleDebug --console=plain; if (\$LASTEXITCODE) { exit 1 }"
+  if ('$RELEASE') {
+    if (-not (Test-Path '$KEYS\\printlog-upload.jks')) { 'no upload key in $KEYS'; exit 1 }
+    \$env:ANDROID_KEYSTORE_FILE='$KEYS\\printlog-upload.jks'; \$env:ANDROID_KEYSTORE_PASSWORD_FILE='$KEYS\\printlog-upload.txt'; \$env:ANDROID_KEY_ALIAS='upload'
+    .\\gradlew.bat bundleRelease --console=plain; if (\$LASTEXITCODE) { exit 1 }
+    # refuse an unsigned bundle (no signing config found)
+    if (-not (cmd /c \"$JDK\\bin\\jarsigner.exe -verify app\\build\\outputs\\bundle\\release\\app-release.aab 2>&1\" | Select-String 'jar verified')) { 'the bundle is not signed'; exit 1 }
+  } else {
+    .\\gradlew.bat assembleDebug --console=plain; if (\$LASTEXITCODE) { exit 1 }
+  }"
 mkdir -p release-android
 VER=$(node -p "require('./package.json').version")
-OUT="release-android/PrintLog-$VER-android-debug${TEST_BASE:+-MOCK}.apk"
-scp -q "$HOST:C:/build/Printlog-android/mobile/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT"
+if [ -n "$RELEASE" ]; then
+  OUT="release-android/PrintLog-$VER.aab"
+  scp -q "$HOST:C:/build/Printlog-android/mobile/android/app/build/outputs/bundle/release/app-release.aab" "$OUT"
+else
+  OUT="release-android/PrintLog-$VER-android-debug${TEST_BASE:+-MOCK}.apk"
+  scp -q "$HOST:C:/build/Printlog-android/mobile/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT"
+fi
 echo "✓ $OUT"; ls -lh "$OUT"

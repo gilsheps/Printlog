@@ -60,18 +60,27 @@ CI: `.github/workflows/android.yml` runs the same steps on every `v*` tag (and b
 artifact, `PrintLog-<version>-android-debug.apk`. It is separate from `build.yml`, so it never blocks a desktop release.
 The version comes from the root `package.json` (versionCode `1.1.32` → `10132`).
 
-### Signing (not done yet)
+### Signing (Google Play upload key)
 
-The CI APK is a **debug** build. It installs fine, but it is signed with a throwaway key, so every CI build has a different
-key and Android won't update over it. For releases on GitHub or Google Play:
+Release builds are signed with the **upload key** (alias `upload`, RSA 2048, valid until 2054, `CN=Gil Sheps`):
 
-1. Create one upload key, once, and keep it safe (losing it means users must uninstall to update):
-   `keytool -genkeypair -v -keystore printlog.jks -alias printlog -keyalg RSA -keysize 4096 -validity 10000`
-2. Add repository secrets: `ANDROID_KEYSTORE_B64` (`base64 -i printlog.jks`), `ANDROID_KEYSTORE_PASSWORD`,
-   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-3. Add a `signingConfigs.release` to `android/app/build.gradle` that reads them from the environment. Switch the
-   workflow to `assembleRelease` (or `bundleRelease` for Play), and attach the APK to the GitHub Release.
-4. Google Play: a $25 one-time developer account; Play App Signing re-signs with Google's key.
+- On the build PC: `C:\build\keys\printlog-upload.jks`, with its password in `printlog-upload.txt` next to it
+  (folder readable only by the PC's admin account). Backup on the Mac: `~/Keys/printlog/` (mode 600).
+  Neither is in git. Losing this key means asking Google for an upload-key reset.
+- Certificate SHA-256: `A9:4B:12:65:8D:FD:73:F5:24:4A:7B:CE:A4:E8:32:46:5E:F8:E5:63:4D:2F:0E:11:50:63:E9:69:56:09:18:91`
+- `mobile/pcbuild-android.sh --release` builds the signed AAB on the PC (`bundleRelease`) and copies it to
+  `release-android/PrintLog-<version>.aab`. Gradle reads the password from the file; it never leaves the PC
+  except for the backup. The script refuses an unsigned bundle and a build that points at the mock.
+- `android/app/build.gradle` takes the key from environment variables (`ANDROID_KEYSTORE_FILE`,
+  `ANDROID_KEYSTORE_PASSWORD` or `ANDROID_KEYSTORE_PASSWORD_FILE`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD[_FILE]`)
+  or from `android/keystore.properties` (gitignored: `keystoreFile`, `keystorePassword`/`keystorePasswordFile`,
+  `keyAlias`, `keyPassword`). Without them a release build is unsigned; debug builds don't change.
+- Google Play re-signs for users with its own app-signing key (Play App Signing).
+- CI still builds only the debug APK. Signing in CI would need the key as repository secrets; for now releases are
+  built on the PC.
+
+Launcher icons, splash screens and the Play listing graphics come from `build/icon.png`:
+`python3 mobile/tools/make_android_assets.py release-android` (needs Pillow).
 
 ## Trying it without a Bambu account
 
