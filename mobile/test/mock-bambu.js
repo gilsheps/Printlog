@@ -26,7 +26,7 @@ function png(w, h, [r, g, b]) {
 }
 
 const printers = [{ dev_id: '01P00TEST000001', name: 'Workshop P2S', dev_product_name: 'P2S' }, { dev_id: '03A00TEST000002', name: 'Desk A1', dev_product_name: 'A1' }];
-const designs = [['Benchy', [255, 106, 19]], ['Cable clip', [40, 120, 220]], ['Planter pot', [60, 160, 90]], ['Phone stand', [30, 30, 30]], ['Gridfinity bin 2x3', [200, 200, 205]], ['Keychain', [220, 40, 120]], ['Lamp shade', [250, 220, 90]], ['Headphone hook', [120, 80, 200]]];
+const designs = [['Benchy', [255, 106, 19]], ['Cable clip', [40, 120, 220]], ['Planter pot', [60, 160, 90]], ['Phone stand', [30, 30, 30]], ['Gridfinity bin 2x3', [200, 200, 205]], ['Keychain', [220, 40, 120]], ['Lamp shade', [250, 220, 90]], ['Headphone hook', [120, 80, 200]], ['Articulated_Dragon_Keychain_2Sided_plate-1', [210, 210, 210]]];
 const fil = [['PLA', 'FF6A13FF'], ['PETG', '1F7AE0FF'], ['PLA', '2E9E5AFF'], ['PLA', '1E1E1EFF'], ['ABS', 'C8C8CDFF'], ['TPU', 'DC2878FF']];
 const now = Date.UTC(2026, 10, 21, 9, 0, 0);
 const tasks = [];

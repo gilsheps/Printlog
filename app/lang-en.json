@@ -232,7 +232,7 @@
  "<dt>מדפסת</dt><dd>{}</dd>": "<dt>Printer</dt><dd>{}</dd>",
  "<dt>פילמנט</dt><dd>{}</dd>": "<dt>Filament</dt><dd>{}</dd>",
  "<dt>זמן</dt><dd>{}</dd>": "<dt>Time</dt><dd>{}</dd>",
- "<dt>משקל</dt><dd>{} g</dd>": "<dt>Weight</dt><dd>{} g</dd>",
+ "<dt>משקל</dt><dd><span class=\"ltr\">{} g</span></dd>": "<dt>Weight</dt><dd><span class=\"ltr\">{} g</span></dd>",
  "מוריד מ-Bambu…": "Downloading from Bambu…",
  "אין קובץ מתאים בתיקייה": "No matching file in the folder",
  "<div class=\"box wide item-box\">\n    <div style=\"display:flex;align-items:center;gap:8px\"><h3 style=\"margin:0;flex:1\">{}{}</h3><button class=\"btn icon-btn ghost\" data-close>{}</button></div>\n    {}\n    <div class=\"item-top\">\n      <div class=\"item-cover\">{}{}</div>\n      <dl class=\"kv\">\n        <dt>הדפסות</dt><dd>{} · {} הצליחו{}{}</dd>\n        {}\n        {}\n        {}\n        {}\n        {}\n        <dt>קובץ</dt><dd><span data-fstat>{}</span> <button class=\"btn small\" data-link>שייך לקובץ…</button></dd>\n      </dl>\n    </div>\n    <div class=\"section-title\">כל ההדפסות</div>\n    {}\n  </div>": "<div class=\"box wide item-box\">\n    <div style=\"display:flex;align-items:center;gap:8px\"><h3 style=\"margin:0;flex:1\">{}{}</h3><button class=\"btn icon-btn ghost\" data-close>{}</button></div>\n    {}\n    <div class=\"item-top\">\n      <div class=\"item-cover\">{}{}</div>\n      <dl class=\"kv\">\n        <dt>Prints</dt><dd>{} · {} succeeded{}{}</dd>\n        {}\n        {}\n        {}\n        {}\n        {}\n        <dt>File</dt><dd><span data-fstat>{}</span> <button class=\"btn small\" data-link>Link to a file…</button></dd>\n      </dl>\n    </div>\n    <div class=\"section-title\">All prints</div>\n    {}\n  </div>",

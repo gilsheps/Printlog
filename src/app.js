@@ -29,6 +29,8 @@ import { costOfPrint } from '../app/cost.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// a long file name (Some_Model_2Sided_plate-1) may wrap after _ - . instead of in the middle of a word
+const brk = (s) => esc(s).replace(/([_.-])(?=\S)/g, '$1<wbr>');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const I = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
@@ -901,8 +903,8 @@ function renderInbox() {
     <div class="inbox-head"><div class="hint" style="margin:0;flex:1">ההדפסות האלה הגיעו מהמדפסת, אבל לא מצאתי מודל עם שם מתאים. אחרי ששייכים הדפסה למודל, השם נשמר והדפסות עתידיות באותו שם ישויכו אוטומטית.</div><button class="btn small ghost" data-ignoreall>התעלם מכולן</button></div>
     ${list.map((e) => _t`<div class="irow">
       ${e.cover ? `<img class="icover" src="${esc(e.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'icover'}))">` : '<div class="icover"></div>'}
-      <div class="ii"><div class="it">${esc(e.title || e.design || _t('ללא שם'))}</div>
-        <div class="isub">${[e.design && e.design !== e.title ? esc(e.design) : '', esc(e.printer || ''), fmtDate(e.start), e.minutes ? fmtDur(e.minutes * 60) : '', e.grams ? e.grams + ' g' : '', e.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')].filter(Boolean).join(' · ')}</div></div>
+      <div class="ii"><div class="it">${brk(e.title || e.design || _t('ללא שם'))}</div>
+        <div class="isub">${[e.design && e.design !== e.title ? esc(e.design) : '', esc(e.printer || ''), fmtDate(e.start), e.minutes ? fmtDur(e.minutes * 60) : '', e.grams ? e.grams + ' g' : '', e.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')].filter(Boolean).map((x) => `<bdi>${x}</bdi>`).join(' · ')}</div></div>
       <span class="pill ${e.result === 'ok' ? 'ok' : e.result === 'unknown' ? 'partial' : 'fail'}">${e.result === 'cancel' ? _t('בוטלה') : e.result === 'ok' ? _t('הצליחה') : e.result === 'unknown' ? _t('לא ידוע') : _t('נכשלה')}</span>
       <button class="btn small" data-assign="${esc(e.key)}">שייך למודל…</button>
       <button class="btn small ghost" data-ignore="${esc(e.key)}">התעלם</button>
@@ -1221,6 +1223,8 @@ function renderSidebar() {
   const nav = ([k, l, ic, c]) => `<button class="nav-item ${S.view === k && !S.tag && S.folder == null ? 'active' : ''}" data-nav="view" data-val="${k}">${ic}<span class="lbl">${l}</span><span class="count">${c}</span></button>`;
   const folderList = [...folders.entries()].filter(([d]) => !d.startsWith("@gdrive")).sort((a, b) => a[0].localeCompare(b[0], loc()));
   const fname = (d) => (d === '@models' ? _t('הורדו מ-Bambu') : d === '@archive' ? _t('☁ ארכיון') : d.startsWith('@archive/') ? '☁ ' + d.slice(9) : d || _t('תיקייה ראשית'));
+  // the phone has no models folder: the files section shows up only once a model was downloaded from Bambu
+  const showFiles = !MOBILE || fv.some((v) => v[3] > 0);
   $('#side').innerHTML = _t`
     <div class="stats">
       <div class="stat"><b>${runs}</b><span>הדפסות</span></div>
@@ -1230,9 +1234,9 @@ function renderSidebar() {
     ${pv.map(nav).join('')}
     ${native && native.sync.printer ? Object.entries((S.sync && S.sync.printers) || {}).map(([sn, p]) => _t`<button class="nav-item" data-pscreen="${esc(sn)}" title="מסך המדפסת: טמפרטורות, AMS, תקלות וסטטיסטיקה">${I.printer}<span class="lbl">${esc(p.name || sn)}</span><span class="count"><span class="pdot ${['running', 'prepare'].includes(p.state) ? 'run' : p.conn === 'offline' || p.conn === 'error' ? 'off' : 'idle'}"></span></span></button>`).join('') : ''}
     <button class="nav-item" data-printer style="margin-top:2px">${I.gear}<span class="lbl">הגדרות וחיבור למדפסת</span><span class="count">${S.sync ? '<span class="pdot ' + (helperState().kind === 'ok' ? 'run' : 'off') + '"></span>' : ''}</span></button>
-    <h4>${S.internalLib ? _t('קבצים') : _t('תיקייה')}</h4>
-    ${fv.map(nav).join('')}
-    ${srcNav(models)}
+    <h4>${!showFiles ? '' : S.internalLib ? _t('קבצים') : _t('תיקייה')}</h4>
+    ${showFiles ? fv.map(nav).join('') : ''}
+    ${showFiles ? srcNav(models) : ''}
     ${!S.internalLib && folderList.filter(([d]) => !d.startsWith('@')).length > 1 ? folderList.filter(([d]) => !d.startsWith('@')).map(([d, c]) => `<button class="nav-item sub ${S.folder === d ? 'active' : ''}" data-nav="folder" data-val="${esc(d)}">${I.folder}<span class="lbl">${esc(fname(d))}</span><span class="count">${c}</span></button>`).join('') : ''}
     ${mineNav(nav) + (tags.size ? _t`<h4>תגיות</h4>${[...tags.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], loc())).map(([t, c]) => `<button class="nav-item ${S.tag === t ? 'active' : ''}" data-nav="tag" data-val="${esc(t)}"><span class="dot" style="background:hsl(${hueFor(t)} 65% 52%)"></span><span class="lbl">${esc(t)}</span><span class="count">${c}</span></button>`).join('')}` : '')}
   `;
@@ -1454,9 +1458,9 @@ function itemCardHTML(it, kind) {
     <div class="badges">${it.plate && it.multiPlate ? _t`<span class="badge accent">פלטה ${it.plate}</span>` : ''}${count > 1 ? `<span class="badge accent">×${count}</span>` : ''}${it.model || dk ? '' : itemFileBadge(it)}</div>
     ${it.model ? _t`<div class="check" data-check title="בחר">${I.check}</div>` : ''}
     <div class="body">
-      <div class="name" title="${esc(it.name)}">${esc(it.name)}</div>
-      ${it.design ? `<div class="sub" style="margin-top:0">${esc(it.design)}</div>` : ''}
-      <div class="sub"><span class="st"><span class="sdot ${run.result}"></span>${RESULT[run.result] || ''} · ${when(run.t)}${run.minutes ? ' · ' + fmtDur(run.minutes * 60) : ''}</span>${(() => { const c = printCostText(run, S.costOpts); return c ? ` <span class="cost ltr" title="${esc(_t('עלות ההדפסה'))}"><bdi>${esc(c)}</bdi></span>` : ''; })()}</div>
+      <div class="name" title="${esc(it.name)}">${brk(it.name)}</div>
+      ${it.design ? `<div class="sub design" style="margin-top:0">${esc(it.design)}</div>` : ''}
+      <div class="sub"><span class="st"><span class="sdot ${run.result}"></span>${RESULT[run.result] || ''} · <bdi>${when(run.t)}</bdi>${run.minutes ? ' · <bdi>' + fmtDur(run.minutes * 60) + '</bdi>' : ''}</span>${(() => { const c = printCostText(run, S.costOpts); return c ? ` <span class="cost ltr" title="${esc(_t('עלות ההדפסה'))}"><bdi>${esc(c)}</bdi></span>` : ''; })()}</div>
     </div>
   </div>`;
 }
@@ -1498,7 +1502,7 @@ async function itemDialog(it) {
   const fil = (r) => (r.filaments || []).map((f) => `<span class="fil">${f.color ? `<span class="swatch" style="background:${esc(f.color)}"></span>` : ''}<span>${esc(f.type || '')}</span>${f.grams ? `<span class="ltr" style="color:var(--ink3)">${f.grams}g</span>` : ''}</span>`).join('');
   const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   d.innerHTML = _t`<div class="box wide item-box">
-    <div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1">${esc(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
+    <div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1">${brk(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
     ${it.design ? `<div class="hint" style="margin:2px 0 8px">${esc(it.design)}</div>` : ''}
     <div class="item-top">
       <div class="item-cover">${u ? `<img src="${u}" alt="">` : `<div class="ph">${I.cube}</div>`}${cloudEnt ? _t`<div class="item-fetch"><div class="spin"></div><span>מוריד את המודל לתצוגה בתלת-ממד…</span></div>` : ''}</div>
@@ -1507,7 +1511,7 @@ async function itemDialog(it) {
         ${r0.printer ? _t`<dt>מדפסת</dt><dd>${esc(r0.printer)}</dd>` : ''}
         ${r0.filaments && r0.filaments.length ? _t`<dt>פילמנט</dt><dd>${fil(r0)}</dd>` : ''}
         ${r0.minutes ? _t`<dt>זמן</dt><dd>${fmtDur(r0.minutes * 60)}</dd>` : ''}
-        ${r0.grams ? _t`<dt>משקל</dt><dd>${r0.grams} g</dd>` : ''}
+        ${r0.grams ? _t`<dt>משקל</dt><dd><span class="ltr">${r0.grams} g</span></dd>` : ''}
         ${costRow(r0)}
         <dt>קובץ</dt><dd><span data-fstat>${cloudEnt ? _t('מוריד…') : _t('אין קובץ מתאים בתיקייה')}</span> <button class="btn small" data-link>שייך לקובץ…</button></dd>
       </dl>
@@ -1700,8 +1704,8 @@ function renderHistory() {
       const u = cached || local;
       return `<div class="irow" data-item="${esc(it.key)}" style="cursor:pointer">
         ${u ? `<img class="icover" src="${u}" alt="" style="object-fit:contain">` : `<div class="icover" ${r.coverFile || it.cover ? `data-cover="${esc(r.coverFile || it.cover)}"` : path ? (it.plate ? `data-pthumb="${esc(path + '#' + it.plate)}"` : `data-thumb="${esc(path)}"`) : ''}></div>`}
-        <div class="ii"><div class="it">${esc(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''} ${itemFileBadge(it)}</div>
-          <div class="isub">${[when(r.t), r.printer, r.minutes ? fmtDur(r.minutes * 60) : '', r.grams ? r.grams + ' g' : '', (r.filaments || []).map((f) => f.type).filter(Boolean).join(' + '), printCostText(r, S.costOpts), r.source === 'manual' ? _t('ידני') : ''].filter(Boolean).map(esc).join(' · ')}</div></div>
+        <div class="ii"><div class="it">${brk(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''} ${itemFileBadge(it)}</div>
+          <div class="isub">${[when(r.t), r.printer, r.minutes ? fmtDur(r.minutes * 60) : '', r.grams ? r.grams + ' g' : '', (r.filaments || []).map((f) => f.type).filter(Boolean).join(' + '), printCostText(r, S.costOpts), r.source === 'manual' ? _t('ידני') : ''].filter(Boolean).map((x) => `<bdi>${esc(x)}</bdi>`).join(' · ')}</div></div>
         <span class="pill ${r.result}">${RESULT[r.result] || r.result}</span>
       </div>`;
     }).join('') : _t('<div class="empty"><b>עוד אין הדפסות</b>התחבר ל-Bambu ב„חיבור למדפסת”, או רשום הדפסה מתוך קובץ.</div>')}
@@ -2163,7 +2167,7 @@ function settingsKV(p) {
   if (p.plateType) rows.push([_t('פלטה'), esc(p.plateType)]);
   rows.push([_t('תמיכות'), p.supports ? _t('כן') : _t('לא')]);
   if (p.timeSec) rows.push([_t('זמן משוער'), fmtDur(p.timeSec)]);
-  if (p.grams) rows.push([_t('משקל'), `${p.grams.toFixed(1)} g`]);
+  if (p.grams) rows.push([_t('משקל'), `<span class="ltr">${p.grams.toFixed(1)} g</span>`]);
   return `<dl class="kv">${rows.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join('')}</dl>`;
 }
 
@@ -2213,7 +2217,7 @@ function printsTab(m) {
           ${p.material ? `<span>${p.color ? `<span class="swatch" style="background:${esc(p.color)}"></span> ` : ''}${esc(p.material)}</span>` : ''}
           ${p.layer ? `<span class="ltr">${esc(p.layer)} mm</span>` : ''}${p.infill ? `<span class="ltr">${esc(p.infill)} infill</span>` : ''}
           ${p.nozzle ? `<span class="ltr">${esc(p.nozzle)}°/${esc(p.bed || '–')}°</span>` : ''}${p.plate ? `<span>${esc(p.plate)}</span>` : ''}
-          ${p.minutes ? `<span>${fmtDur(p.minutes * 60)}</span>` : ''}${p.grams ? `<span>${esc(p.grams)} g</span>` : ''}
+          ${p.minutes ? `<span>${fmtDur(p.minutes * 60)}</span>` : ''}${p.grams ? `<span class="ltr">${esc(p.grams)} g</span>` : ''}
         </div>
         ${p.notes ? `<div class="pn">${esc(p.notes)}</div>` : ''}
       </div>`).join('') : (S.printForm ? '' : _t('<div class="hint">עוד לא נרשמו הדפסות. אחרי כל הדפסה רושמים אם הצליחה, ובפעם הבאה יודעים בדיוק עם אילו הגדרות זה עבד.</div>'))}`;
