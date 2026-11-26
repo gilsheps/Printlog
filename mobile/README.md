@@ -7,9 +7,10 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
 |---|---|
 | Bambu sign-in (email + code, password, two-step code) | Choosing a models folder, adding files |
 | Print history from Bambu Cloud, covers, filters, success/failed | LAN mode, printer discovery, timelapses |
-| Stats and cost (filament + electricity prices) | Camera, live status, the printer screen, alerts |
+| Stats and cost (filament + electricity prices) | Camera, alerts |
 | 3D view: the model is downloaded from Bambu when a print is opened | Google Drive archive, MakerWorld "my models", auto-update |
-| Hebrew / English, light / dark | Background model downloads (nothing runs in the background) |
+| Live status and the printer screen (Bambu Cloud MQTT over WebSocket, while the app is open) | Background model downloads (nothing runs in the background) |
+| Hebrew / English, light / dark | |
 
 ## How it works
 
@@ -24,7 +25,16 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
     that stays in the Android Keystore. The rest of the settings live in `localStorage`, never the token.
   - **Files**: the library's `.shelf` data (`printer-sync.json`, covers, downloaded 3MF models) is a small file
     system in IndexedDB. The paths and the JSON format are the same as on the desktop, so `src/` didn't change.
-  - **Sync**: on start, when the app comes back to the front (after 5+ minutes), every few minutes while it is
+  - **Models**: from Android 11 a 3MF is streamed by `@capacitor/file-transfer` straight into the app's storage
+  (`files/models/`, via `@capacitor/filesystem`) and read back through the WebView's file URL, so large models
+  never cross the JS bridge as base64. Android 7–10 (the plugin wants storage permission there) still use the
+  in-memory download. On the desktop too, models come only from Bambu for MakerWorld prints; a P2S doesn't
+  let its own storage be downloaded.
+- **Live status**: `src/live-mobile.js`, MQTT 3.1.1 over `wss://us.mqtt.bambulab.com:8084/mqtt` (`cn.` for China),
+  user `u_<uid>` + the token, with `LiveWatcher` from `app/live.js` (shared with the desktop engine). It runs only
+  while the app is in front and stops in the background. The mock (`test/mock-bambu.js`) also serves it at `/mqtt`.
+  Headless emulator on the build PC: start it with `-gpu swiftshader_indirect` (without it the emulator quits when the WebView starts).
+- **Sync**: on start, when the app comes back to the front (after 5+ minutes), every few minutes while it is
     open, and on "Refresh". Nothing runs while the app is in the background.
 - `src/app.js` checks `native.mobile` and hides what the phone can't do. On narrow screens (the phone, or a
   small desktop window) the logo opens the sidebar as a drawer.

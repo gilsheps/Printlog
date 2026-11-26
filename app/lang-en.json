@@ -515,6 +515,7 @@
  "מסך המדפסת": "Printer screen",
  "מתקין את גרסה {}…": "Installing version {}…",
  "אין גישה לענן של Bambu מהרשת הזו (ייתכן שפורט 8883 חסום)": "Can't reach the Bambu cloud from this network (port 8883 may be blocked)",
+ "אין גישה לשרת הסטטוס החי של Bambu מהרשת הזו": "Can't reach Bambu's live status server from this network",
  "המדפסת לא עונה בכתובת השמורה": "The printer doesn't answer at the saved address",
  "חיבור למדפסת": "Printer connection",
  "שכבה": "Layer",
@@ -655,5 +656,5 @@
  "הקובץ לא נמצא בזיכרון המדפסת": "The file wasn't found on the printer's storage",
  "המדפסת לא זמינה ברשת המקומית כרגע": "The printer isn't reachable on the local network right now",
  "אין גישה לזיכרון של המדפסת הזו": "This printer's storage can't be reached",
- "בטלפון PrintLog מתחבר דרך הענן של Bambu ומייבא את היסטוריית ההדפסות. חיבור ברשת הביתית, מצלמה וסטטוס חי יגיעו בהמשך.": "On the phone, PrintLog connects through Bambu Cloud and imports your print history. Home network (LAN), camera and live status come later."
+ "בטלפון PrintLog מתחבר דרך הענן של Bambu: היסטוריית ההדפסות, סטטוס חי ומסך המדפסת. חיבור ברשת הביתית ומצלמה יגיעו בהמשך.": "On the phone PrintLog connects through Bambu Cloud: print history, live status and the printer screen. Home-network (LAN) connection and the camera come later."
 }

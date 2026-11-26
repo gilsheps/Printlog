@@ -491,6 +491,11 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .card .sub{align-items:flex-start}
   .card .sub .st{white-space:normal}
   .card .sub .st bdi{white-space:nowrap}
+  /* printer screen: name, settings and close on the first row, the printer tabs on their own row */
+  .ps-head{flex-wrap:wrap;gap:8px;padding:12px 14px}
+  .ps-head h3{min-width:0;overflow-wrap:anywhere}
+  .pr-tabs{order:5;flex-basis:100%;overflow-x:auto}
+  .dialog .box.printer-screen{max-height:100%}
 }
 .card .sub.design{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* statistics + cost view (src/stats.js) */

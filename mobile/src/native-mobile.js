@@ -4,8 +4,11 @@
 // the object, and the UI hides what it can't find (no folders, LAN, camera, live status, Drive).
 // It runs before the UI bundle (see mobile/build.mjs), so `native` is set when src/native.js loads.
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { FileTransfer } from '@capacitor/file-transfer';
 import cloudLib from '../../app/bambu-cloud.js';
 import i18n from '../../app/i18n.js';
+import liveMobile from './live-mobile.js';
 
 const { BambuCloud, taskToEntry, addPrint, foldLive, nowIso, parseT, AuthExpired, OUT_NAME } = cloudLib;
 const { _t } = i18n;
@@ -72,6 +75,26 @@ const tx = async (mode, fn) => {
 };
 const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const under = (p) => (p ? IDBKeyRange.bound(p + '/', p + '/￿') : null);
+// downloaded 3D models are real files in the app's storage (they can be tens of MB: streamed to disk
+// natively and read back through the WebView's file URL, never passed through the JS bridge as base64)
+const NM = '.shelf/models';
+const isModels = (p) => IS_NATIVE && (p === NM || p.startsWith(NM + '/'));
+// the native download plugin asks for storage permission below Android 11: those phones use the old in-memory download
+const ANDROID = +((navigator.userAgent.match(/Android (\d+)/) || [])[1] || 0);
+const STREAM = IS_NATIVE && ANDROID >= 11;
+const npath = (p) => 'models' + p.slice(NM.length);
+const FSD = Directory.Data;
+async function nstat(p) {
+  try { const s = await Filesystem.stat({ path: npath(p), directory: FSD }); return { size: s.size, mtime: s.mtime, dir: s.type === 'directory', uri: s.uri }; } catch { return null; }
+}
+async function nlist(p) {
+  try { return (await Filesystem.readdir({ path: npath(p), directory: FSD })).files.filter((f) => !f.name.startsWith('.part-')).map((f) => ({ name: f.name, dir: f.type === 'directory', size: f.size || 0 })); } catch { return []; }
+}
+async function nread(uri) {
+  const r = await fetch(Capacitor.convertFileSrc(uri));
+  if (!r.ok) throw new DOMException('not found', 'NotFoundError');
+  return r.arrayBuffer();
+}
 let lastMtime = 0;
 const mtimeNow = () => (lastMtime = Math.max(Date.now(), lastMtime + 1)); // readers detect a change by mtime
 const vfs = {
@@ -89,18 +112,23 @@ const vfs = {
     // a directory marker ("dir" entry) is a directory too
     const vals = await tx('readonly', (st) => Promise.all([...out.keys()].filter((n) => !out.get(n)).map((n) => req(st.get(p ? p + '/' + n : n)).then((v) => [n, v]))));
     for (const [n, v] of vals) if (v && v.dir) out.set(n, true);
+    if (isModels(p)) for (const f of await nlist(p)) out.set(f.name, f.dir);
+    if (IS_NATIVE && p === '.shelf' && !out.has('models') && (await nstat(NM))) out.set('models', true);
     return [...out].map(([name, dir]) => ({ name, dir }));
   },
   async stat(rel) {
     const p = mapRel(rel);
     if (!p) return { size: 0, mtime: 0, dir: true };
+    if (isModels(p)) { const n = await nstat(p); if (n) return { size: n.size, mtime: n.mtime, dir: n.dir }; }
     const v = await tx('readonly', (st) => req(st.get(p)));
     if (v) return { size: v.dir ? 0 : v.size, mtime: v.mtime, dir: !!v.dir };
     const n = await tx('readonly', (st) => req(st.count(under(p))));
     return n ? { size: 0, mtime: 0, dir: true } : null;
   },
   async read(rel) {
-    const v = await tx('readonly', (st) => req(st.get(mapRel(rel))));
+    const p = mapRel(rel);
+    if (isModels(p)) { const n = await nstat(p); if (n && !n.dir) return nread(n.uri); }
+    const v = await tx('readonly', (st) => req(st.get(p)));
     if (!v || v.dir) throw new DOMException('not found', 'NotFoundError');
     return v.data.slice(0);
   },
@@ -125,6 +153,10 @@ const vfs = {
     // like the desktop: only the app's own data may be deleted
     if (!(p === '.shelf' || p.startsWith('.shelf/'))) throw new Error('refusing to delete outside .shelf');
     await tx('readwrite', (st) => { st.delete(p); st.delete(under(p)); });
+    if (IS_NATIVE && (p === '.shelf' || isModels(p))) {
+      const n = await nstat(p === '.shelf' ? NM : p);
+      if (n) await (n.dir ? Filesystem.rmdir({ path: npath(p === '.shelf' ? NM : p), directory: FSD, recursive: true }) : Filesystem.deleteFile({ path: npath(p), directory: FSD })).catch(() => {});
+    }
   },
 };
 const readJson = async (rel) => { try { return JSON.parse(new TextDecoder().decode(await vfs.read(rel))); } catch { return null; } };
@@ -172,6 +204,10 @@ async function openOut() {
   const d = (await readJson(OUT)) || {};
   out = { schema: 1, helper: {}, printers: {}, prints: Array.isArray(d.prints) ? d.prints : [] };
   if (d.idsVer) out.idsVer = d.idsVer;
+  // up to 1.1.33 large models failed on the phone (whole file through the JS bridge) and were marked
+  // as "no file": forget those failures once, so they're offered again
+  if (!(d.dlFix >= 1)) for (const p of out.prints) { delete p.modelGone; delete p.modelTries; delete p.modelError; }
+  out.dlFix = 1;
   out.helper = { version: 'app', app: true, mode: cfg().mode, host: 'android', started: nowIso() };
   for (const c of out.prints.filter((p) => p.source === 'cloud')) foldLive(out.prints, c);
   return out;
@@ -224,7 +260,8 @@ function loopHistory() {
 }
 // nothing runs while the app is in the background; coming back after a while refreshes the history
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearTimeout(timer); timer = null; return; }
+  if (document.hidden) { clearTimeout(timer); timer = null; if (live) { live.stop(); liveKey = ''; } return; }
+  ensureLive();
   if (Date.now() - lastRun > 5 * 60000) loopHistory(); else if (!timer && !busy) timer = setTimeout(loopHistory, 5 * 60000);
 });
 
@@ -262,26 +299,68 @@ async function doFetchModel(key) {
   if (e.modelGone) throw new Error(e.modelError || _t('אין קובץ ב-Bambu'));
   if (!/^cloud-/.test(e.key)) throw new Error(_t('אין גישה לזיכרון של המדפסת הזו'));
   if (!c.cloud || !c.cloud.token) throw new Error(_t('צריך להתחבר ל-Bambu בהגדרות'));
-  let url, name, bytes;
+  let url, name, bytes, part, size;
   try {
     ({ url, name } = await cloudFor(c).modelUrl(e, () => {}));
-    const r = await nativeFetch(url, { binary: true, timeout: 10 * 60000 });
-    if (!r.ok) throw new Error(_t`ההורדה נכשלה (HTTP ${r.status})`);
-    bytes = new Uint8Array(await r.arrayBuffer());
-    if (bytes.length < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(_t('הקובץ שהתקבל הוא לא 3MF'));
+    if (STREAM) ({ part, size } = await downloadToFile(key, url));
+    else {
+      const r = await nativeFetch(url, { binary: true, timeout: 10 * 60000 });
+      if (!r.ok) throw new Error(_t`ההורדה נכשלה (HTTP ${r.status})`);
+      bytes = new Uint8Array(await r.arrayBuffer());
+      if (bytes.length < 100 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(_t('הקובץ שהתקבל הוא לא 3MF'));
+      size = bytes.length;
+    }
   } catch (err) {
     // like the desktop: two tries, then the card stops offering a file (a Cloudflare block doesn't count)
     if (!(err && err.cf)) { e.modelTries = (e.modelTries || 0) + 1; e.modelError = err.message; if (e.modelTries >= 2) e.modelGone = true; await writeOut(); }
+    emitModel({ key, state: 'error', error: err.message, gone: !!e.modelGone });
     throw err;
   }
   const ext = /\.gcode\.3mf(\?|$)/i.test(url) ? '.gcode.3mf' : '.3mf';
-  const base = String(name || e.design || e.title || `print-${e.key}`).replace(/\.(gcode\.)?3mf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 100) || 'model';
-  let file = `@models/${base}${ext}`;
-  for (let i = 2; ; i++) { const st = await vfs.stat(file); if (!st || st.size === bytes.length) break; file = `@models/${base} (${i})${ext}`; }
-  await vfs.write(file, bytes);
+  const base = String(name || e.design || e.title || `print-${e.key}`).replace(/\.(gcode\.)?3mf$/i, '').replace(/[\\/:*?"<>|#%\x00-\x1f]+/g, ' ').trim().slice(0, 100) || 'model';
+  // one at a time: two prints of the same design name must not pick (and overwrite) the same file
+  const file = await (nameLock = nameLock.catch(() => {}).then(async () => {
+    let f = `@models/${base}${ext}`;
+    for (let i = 2; ; i++) { const st = await vfs.stat(f); if (!st || st.size === size) break; f = `@models/${base} (${i})${ext}`; }
+    if (part) {
+      const to = npath(mapRel(f));
+      await Filesystem.deleteFile({ path: to, directory: FSD }).catch(() => {}); // only ever a same-size copy
+      await Filesystem.rename({ from: part, to, directory: FSD, toDirectory: FSD });
+    } else await vfs.write(f, bytes);
+    return f;
+  }));
   e.modelFile = file;
+  delete e.modelError;
   await writeOut();
-  return { path: file, size: bytes.length };
+  emitModel({ key, state: 'done', path: file });
+  return { path: file, size };
+}
+let nameLock = Promise.resolve();
+// the file goes straight from Bambu's storage to the phone's disk, with progress on the card
+const modelListeners = [];
+const emitModel = (ev) => { for (const cb of modelListeners) { try { cb(ev); } catch { } } };
+async function downloadToFile(key, url) {
+  await Filesystem.mkdir({ path: 'models', directory: FSD, recursive: true }).catch(() => {});
+  const part = `models/.part-${Date.now().toString(36)}`;
+  const { uri } = await Filesystem.getUri({ path: part, directory: FSD });
+  const h = await FileTransfer.addListener('progress', (s) => { if (s.url === url) emitModel({ key, state: 'dl', p: s.lengthComputable && s.contentLength ? s.bytes / s.contentLength : null }); });
+  emitModel({ key, state: 'dl', p: null });
+  try {
+    // a signed storage link: its query must go out exactly as Bambu gave it
+    await FileTransfer.downloadFile({ url, path: uri, progress: true, shouldEncodeUrlParams: false, connectTimeout: 20000, readTimeout: 10 * 60000 });
+    const st = await Filesystem.stat({ path: part, directory: FSD });
+    // a 3MF is a zip: anything else (an error page) is not kept
+    const r = await fetch(Capacitor.convertFileSrc(st.uri));
+    const rd = r.body.getReader();
+    const { value } = await rd.read();
+    rd.cancel().catch(() => {});
+    if (st.size < 100 || !value || value[0] !== 0x50 || value[1] !== 0x4b) throw new Error(_t('הקובץ שהתקבל הוא לא 3MF'));
+    return { part, size: st.size };
+  } catch (err) {
+    await Filesystem.deleteFile({ path: part, directory: FSD }).catch(() => {});
+    const hs = err && (err.httpStatus || (err.data && err.data.httpStatus));
+    throw new Error(hs ? _t`ההורדה נכשלה (HTTP ${hs})` : (err && err.message) || String(err));
+  } finally { h.remove().catch(() => {}); }
 }
 
 /* ---------------- sign-in (same steps as Engine.login / verify / finishLogin on the desktop) */
@@ -302,6 +381,7 @@ async function finishLogin(cloud, email, token) {
   if (!out) await openOut();
   out.helper.mode = 'cloud';
   loopHistory();
+  ensureLive();
   return { ok: true };
 }
 async function login({ email, password, region, codeOnly }) {
@@ -339,11 +419,35 @@ const publicState = () => {
   };
 };
 const LIB = { path: 'PrintLog', name: 'Bambu Cloud', internal: true };
-async function start() { await tokenReady; if (cfg().library) { await openOut(); loopHistory(); } }
+/* ---------------- live status + printer screen: Bambu Cloud MQTT over WebSocket, only while the app is open */
+let live = null, liveKey = '';
+function ensureLive() {
+  const c = cfg();
+  if (!out || c.mode !== 'cloud' || !c.cloud || !c.cloud.token || !c.cloud.user || document.hidden) return;
+  // a settings save (language, interval…) keeps the running connection
+  const key = [c.cloud.region, c.cloud.user, c.cloud.token, (c.printers || []).map((p) => p.serial + ':' + p.name).join(',')].join('|');
+  if (live && liveKey === key) return;
+  liveKey = key;
+  out.helper.started = nowIso(); // the pill says "connecting" for the first moments
+  if (live) live.restart(c, out); else live = liveMobile.startLive({ cfg: c, out, onWrite: () => writeOut(), testBase: TEST_BASE });
+}
+// closed (app in the background, sync off, signed out): the printers no longer show a stale "printing 42%"
+async function stopLive(forget) {
+  if (live) live.stop();
+  liveKey = '';
+  if (forget) live = null;
+  if (out) { for (const p of Object.values(out.printers || {})) p.conn = 'offline'; await writeOut(); }
+}
+// a download cut off by the app being closed leaves a partial file: removed at the next start
+async function cleanParts() {
+  if (!IS_NATIVE) return;
+  try { for (const f of (await Filesystem.readdir({ path: 'models', directory: FSD })).files) if (f.name.startsWith('.part-')) await Filesystem.deleteFile({ path: 'models/' + f.name, directory: FSD }).catch(() => {}); } catch { }
+}
+async function start() { await tokenReady; cleanParts(); if (cfg().library) { await openOut(); loopHistory(); ensureLive(); } }
 const started = start();
 
 window.shelfNative = {
-  mobile: true, // the UI hides folders, LAN, camera, live status, Google Drive and desktop-only options
+  mobile: true, // the UI hides folders, LAN, camera, Google Drive and desktop-only options
   lang: cfg().options.lang,
   fs: vfs,
   gdrive: { status: async () => ({ available: false, connected: false, email: '' }) },
@@ -356,6 +460,7 @@ window.shelfNative = {
     await saveCfg(c);
     if (!out) await openOut();
     loopHistory();
+    ensureLive();
     return LIB;
   },
   sync: {
@@ -372,6 +477,7 @@ window.shelfNative = {
       }
       await saveCfg(c);
       if (out) { out.helper.mode = c.mode; loopHistory(); }
+      if (c.mode === 'off') await stopLive(); else ensureLive();
       return publicState();
     },
     login: async (a) => { await started; return login(a); },
@@ -382,16 +488,20 @@ window.shelfNative = {
       await secret.set('');
       await saveCfg(c);
       clearTimeout(timer);
+      await stopLive(true);
+      if (out) { out.printers = {}; await writeOut(); }
       return publicState();
     },
     syncNow: async () => { await started; return loopHistory(); },
+    printer: async (serial) => (live ? live.printer(serial) : null),
     fetchModel: async (key) => {
       try {
         if (!inflight.has(key)) inflight.set(key, doFetchModel(key).finally(() => inflight.delete(key)));
         return { ok: true, ...(await inflight.get(key)) };
       } catch (e) { return { ok: false, error: e.message }; }
     },
-    modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0),
+    modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0) + (IS_NATIVE ? (await nlist(NM)).reduce((a, f) => a + f.size, 0) : 0),
+    onModel: (cb) => { modelListeners.push(cb); },
   },
   // links open in the phone's browser (Capacitor hands any outside address to Android)
   openUrl: async (url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) window.location.href = url; },

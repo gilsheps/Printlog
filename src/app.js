@@ -13,7 +13,7 @@ const hideEl = (el) => { if (el) el.style.display = 'none'; };
 function trimForPhone(box) {
   if (!MOBILE) return;
   const seg = $('.seg.modes', box);
-  if (seg) { const h = seg.nextElementSibling; if (h && h.classList.contains('hint')) h.textContent = _t('בטלפון PrintLog מתחבר דרך הענן של Bambu ומייבא את היסטוריית ההדפסות. חיבור ברשת הביתית, מצלמה וסטטוס חי יגיעו בהמשך.'); hideEl(seg); }
+  if (seg) { const h = seg.nextElementSibling; if (h && h.classList.contains('hint')) h.textContent = _t('בטלפון PrintLog מתחבר דרך הענן של Bambu: היסטוריית ההדפסות, סטטוס חי ומסך המדפסת. חיבור ברשת הביתית ומצלמה יגיעו בהמשך.'); hideEl(seg); }
   for (const id of ['oautoupd', 'onotify', 'ologin', 'otray']) { const i = $('#' + id, box); hideEl(i && i.closest('label')); }
   hideEl($('.alert-opts', box));
   hideEl($('[data-checkupd]', box));
@@ -478,6 +478,7 @@ async function printerScreen(serial) {
   };
   const renderCamIdle = (info) => {
     const el = camEl(); if (!el) return;
+    if (MOBILE) { el.remove(); return; } // no camera on the phone yet (it needs a LAN connection)
     const canCam = info && info.cam;
     el.className = 'pr-cam';
     el.innerHTML = canCam
@@ -1543,7 +1544,8 @@ async function itemDialog(it) {
 async function fetchCloudModel(it, ent, d) {
   const fail = (msg) => {
     const f = $('.item-fetch', d); if (f) f.remove();
-    const s = $('[data-fstat]', d); if (s) s.textContent = _t('אין קובץ בתיקייה, והמודל לא נמצא ב-Bambu ולא בזיכרון המדפסת');
+    // the reason when there is one (Bambu has no file / download failed / not a 3MF), not just "not found"
+    const s = $('[data-fstat]', d); if (s) s.textContent = msg && msg !== 'scan' ? msg : _t('אין קובץ בתיקייה, והמודל לא נמצא ב-Bambu ולא בזיכרון המדפסת');
     if (msg) console.warn('fetchModel', msg);
   };
   const r = await native.sync.fetchModel(ent.key);
