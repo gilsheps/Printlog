@@ -18,6 +18,7 @@ function trimForPhone(box) {
   hideEl($('.alert-opts', box));
   hideEl($('[data-checkupd]', box));
   if (!native.sync.prefetch) { const i = $('#oautomodels', box); hideEl(i && i.closest('label')); } // models download when a print is opened
+  else { const i = $('#oautomodels', box); if (i && i.nextSibling) i.nextSibling.textContent = ' ' + _t('להוריד אוטומטית את המודלים של ההדפסות לתצוגה בתלת-ממד, כשהאפליקציה פתוחה ומחוברת ל-Wi-Fi') + ' '; }
   // Google Drive archive and the models folder: from the folder row back to the section title
   const lib = $('[data-changelib]', box);
   for (let el = lib && lib.closest('.acct'); el; ) { const prev = el.previousElementSibling; hideEl(el); if (el.classList.contains('section-title')) break; el = prev; }
@@ -96,6 +97,14 @@ function plateStatus(m) {
 }
 
 // language picker: each language named in itself, so it reads the same in both
+// light / dark / follow the system: applied at once (kept per device, like the header button on the desktop)
+const THEME_ROW = () => { let t = ''; try { t = localStorage.getItem('shelf-theme') || ''; } catch { } return `<div class="field" style="display:flex;align-items:center;gap:10px;margin:0 0 8px"><label style="margin:0">${_t('מצב תצוגה')}</label><select class="inp" id="otheme" style="width:auto">${[['', _t('לפי המערכת')], ['light', _t('בהיר')], ['dark', _t('כהה')]].map(([k, l]) => `<option value="${k}" ${t === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`; };
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'otheme') return;
+  const v = e.target.value;
+  if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme;
+  try { if (v) localStorage.setItem('shelf-theme', v); else localStorage.removeItem('shelf-theme'); } catch { }
+});
 const LANG_ROW = () => `<div class="field" style="display:flex;align-items:center;gap:10px;margin:4px 0 8px"><label style="margin:0">שפה · Language</label><select class="inp" id="olang" style="width:auto">${[['he', 'עברית'], ['en', 'English']].map(([k, l]) => `<option value="${k}" ${getLang() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
 
 // which screen the app opens on
@@ -750,7 +759,7 @@ async function nativeSettings() {
 
     <div class="section-title">כללי</div>
     ${LANG_ROW()}
-    ${START_ROW(st.options.startView || 'last') + MW_ROW(st.options.mwProfile)}
+    ${START_ROW(st.options.startView || 'last') + THEME_ROW() + MW_ROW(st.options.mwProfile)}
     <label class="chk"><input type="checkbox" id="oautoupd" ${st.options.autoUpdate !== false ? 'checked' : ''}> ${_t('לעדכן אוטומטית כשיש גרסה חדשה (בפתיחת האפליקציה)')}</label>
     <label class="chk"><input type="checkbox" id="onotify" ${st.options.notify ? 'checked' : ''}> התראה כשהדפסה מסתיימת או נכשלת</label>
     <div class="alert-opts">
@@ -1065,6 +1074,41 @@ function placeholder(path) {
   return `<div class="ph"><div class="spin"></div></div>`;
 }
 
+/* ================= pull down to refresh (the phone) ================= */
+// at the top of the list, pulling down past a threshold does what the desktop's "Refresh" button does
+function pullToRefresh() {
+  if (document.__ptr) return;
+  document.__ptr = 1;
+  const ind = document.createElement('div');
+  ind.className = 'ptr';
+  ind.innerHTML = `<span class="ptr-spin">${I.refresh}</span>`;
+  document.body.appendChild(ind);
+  const scroller = () => { const m = $('#main'); return m && m.scrollHeight > m.clientHeight ? m : document.scrollingElement; };
+  let y0 = null, dy = 0;
+  const reset = () => { y0 = null; dy = 0; ind.style.transform = ''; ind.classList.remove('on', 'ready'); };
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || $('.dialog') || $('.modal-wrap') || $('#app.side-open') || !e.target.closest('#main')) return;
+    if (scroller().scrollTop > 0) return;
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || scroller().scrollTop > 0) { ind.style.transform = ''; ind.classList.remove('on', 'ready'); return; }
+    const d = Math.min(dy * 0.5, 90);
+    ind.classList.add('on');
+    ind.classList.toggle('ready', d >= 60);
+    ind.style.transform = `translate(-50%, ${d}px) rotate(${d * 4}deg)`;
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    const go = Math.min(dy * 0.5, 90) >= 60;
+    reset();
+    if (go && !S.scanning && !S.refreshing) { const b = $('#rescan'); if (b) b.click(); }
+  });
+  document.addEventListener('touchcancel', reset);
+}
+
 /* ================= shell ================= */
 function renderShell() {
   $('#root').innerHTML = _t`
@@ -1091,6 +1135,11 @@ function renderShell() {
 
   $('#q').addEventListener('input', (e) => { S.q = e.target.value; renderGrid(); renderToolbar(); });
   $('#rescan').onclick = async () => {
+    if (S.refreshing) return; // a second pull while one runs
+    S.refreshing = true;
+    try { await refreshNow(); } finally { S.refreshing = false; }
+  };
+  const refreshNow = async () => {
     await rescan(false);
     if (native) {
       const st = await native.sync.getState();
@@ -1111,6 +1160,7 @@ function renderShell() {
     try { localStorage.setItem('shelf-theme', next); } catch { }
   };
   if (MOBILE) hideEl($('#addfiles').closest('label')); // no local library on the phone yet
+  if (MOBILE) { hideEl($('#theme')); hideEl($('#rescan')); pullToRefresh(); } // theme is in the settings, refresh is a pull-down
   $('#addfiles').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
 
   $('#ppill').onclick = () => (native && native.sync.printer && S.sync && Object.keys(S.sync.printers || {}).length ? printerScreen() : printerDialog());

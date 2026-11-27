@@ -313,7 +313,7 @@ async function doFetchModel(key) {
   } catch (err) {
     // like the desktop: two tries, then the card stops offering a file (a Cloudflare block doesn't count)
     if (!(err && err.cf)) { e.modelTries = (e.modelTries || 0) + 1; e.modelError = err.message; if (e.modelTries >= 2) e.modelGone = true; await writeOut(); }
-    emitModel({ key, state: 'error', error: err.message, gone: !!e.modelGone });
+    if (!(err && err.cf)) emitModel({ key, state: 'error', error: err.message, gone: !!e.modelGone });
     throw err;
   }
   const ext = /\.gcode\.3mf(\?|$)/i.test(url) ? '.gcode.3mf' : '.3mf';
@@ -336,6 +336,41 @@ async function doFetchModel(key) {
   return { path: file, size };
 }
 let nameLock = Promise.resolve();
+
+// automatic model downloads, like the desktop's queue, but only while the app is open and on Wi-Fi
+// (nothing runs in the background; a phone on mobile data downloads only what is opened)
+const queue = [];
+let queueBusy = false, cfPauses = 0;
+const onWifi = () => { const n = navigator.connection; return !n || !n.type || n.type === 'wifi' || n.type === 'ethernet' || n.type === 'unknown'; };
+// Android 7-10 download in memory: there only what is opened, not a whole queue
+const canQueue = () => (STREAM || !IS_NATIVE) && !document.hidden && onWifi() && cfg().options.autoModels !== false && cfg().cloud && cfg().cloud.token && out;
+async function runQueue() {
+  if (queueBusy) return;
+  queueBusy = true;
+  try {
+    while (queue.length && canQueue()) {
+      const key = queue.shift();
+      const e = out.prints.find((p) => p.key === key);
+      if (!e || e.modelGone) { emitModel({ key, state: 'error', error: e ? e.modelError || '' : '', gone: true }); continue; }
+      try {
+        if (!inflight.has(key)) inflight.set(key, doFetchModel(key).finally(() => inflight.delete(key)));
+        const r = await inflight.get(key);
+        cfPauses = 0;
+        if (!r.reused) await new Promise((res) => setTimeout(res, 1200)); // be gentle with Bambu's servers
+      } catch (err) {
+        // Cloudflare throttle: wait it out a few times, then stop until the next refresh asks again
+        if (err && err.cf) {
+          queue.unshift(key);
+          emitModel({ key, state: 'dl', p: null });
+          if (++cfPauses > 6) break;
+          await new Promise((res) => setTimeout(res, Math.max(30000, (cloudLib.cloudGate && cloudLib.cloudGate.blockedUntil || 0) - Date.now())));
+        }
+      }
+    }
+  } finally { queueBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && queue.length) runQueue(); });
+if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', () => { if (queue.length) runQueue(); });
 // the file goes straight from Bambu's storage to the phone's disk, with progress on the card
 const modelListeners = [];
 const emitModel = (ev) => { for (const cb of modelListeners) { try { cb(ev); } catch { } } };
@@ -471,13 +506,14 @@ window.shelfNative = {
       if (patch.mode) c.mode = patch.mode === 'off' ? 'off' : 'cloud';
       if (patch.options) {
         // keep only what the phone uses (the settings screen also sends desktop options it hides here)
-        const { openAtLogin, closeToTray, timelapse, timelapseDelete, autoModels, autoMatch, autoUpdate, ...o } = patch.options;
+        const { openAtLogin, closeToTray, timelapse, timelapseDelete, autoMatch, autoUpdate, ...o } = patch.options;
         c.options = { ...c.options, ...o };
         if (o.lang) i18n.setLang(o.lang);
       }
       await saveCfg(c);
       if (out) { out.helper.mode = c.mode; loopHistory(); }
       if (c.mode === 'off') await stopLive(); else ensureLive();
+      if (c.options.autoModels === false) queue.length = 0;
       return publicState();
     },
     login: async (a) => { await started; return login(a); },
@@ -502,6 +538,13 @@ window.shelfNative = {
     },
     modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0) + (IS_NATIVE ? (await nlist(NM)).reduce((a, f) => a + f.size, 0) : 0),
     onModel: (cb) => { modelListeners.push(cb); },
+    ...(STREAM || !IS_NATIVE ? { prefetch: async (keys) => {
+      await started;
+      if (cfg().options.autoModels === false) return 0;
+      for (const k of keys) if (!queue.includes(k)) queue.push(k);
+      runQueue();
+      return queue.length;
+    } } : {}),
   },
   // links open in the phone's browser (Capacitor hands any outside address to Android)
   openUrl: async (url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) window.location.href = url; },

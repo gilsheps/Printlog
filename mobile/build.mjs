@@ -22,8 +22,8 @@ html = html.replace(/<meta name="viewport"[^>]*>/, '<meta name="viewport" conten
 // Android draws the app edge to edge: keep it clear of the status and navigation bars
 // (Capacitor's SystemBars sets --safe-area-inset-*; env() is the fallback)
 const PHONE_CSS = `:root{--sat:var(--safe-area-inset-top,env(safe-area-inset-top,0px));--sab:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
-#root{box-sizing:border-box;padding-top:var(--sat);padding-bottom:var(--sab)}
-.dialog,.modal-wrap{padding-top:calc(10px + var(--sat));padding-bottom:calc(10px + var(--sab))}
+#root{box-sizing:border-box;padding-top:var(--sat);padding-bottom:var(--sab);padding-left:var(--safe-area-inset-left,env(safe-area-inset-left,0px));padding-right:var(--safe-area-inset-right,env(safe-area-inset-right,0px))}
+.dialog,.modal-wrap{padding-top:calc(10px + var(--sat));padding-bottom:calc(10px + var(--sab));padding-left:calc(10px + var(--safe-area-inset-left,env(safe-area-inset-left,0px)));padding-right:calc(10px + var(--safe-area-inset-right,env(safe-area-inset-right,0px)))}
 #toasts{bottom:calc(18px + var(--sab))}`;
 html = html.replace('</head>', () => `<style>${PHONE_CSS}</style>\n<script>${js}</script>\n</head>`);
 fs.mkdirSync(path.join(here, 'www'), { recursive: true });

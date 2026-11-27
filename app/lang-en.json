@@ -656,5 +656,10 @@
  "הקובץ לא נמצא בזיכרון המדפסת": "The file wasn't found on the printer's storage",
  "המדפסת לא זמינה ברשת המקומית כרגע": "The printer isn't reachable on the local network right now",
  "אין גישה לזיכרון של המדפסת הזו": "This printer's storage can't be reached",
- "בטלפון PrintLog מתחבר דרך הענן של Bambu: היסטוריית ההדפסות, סטטוס חי ומסך המדפסת. חיבור ברשת הביתית ומצלמה יגיעו בהמשך.": "On the phone PrintLog connects through Bambu Cloud: print history, live status and the printer screen. Home-network (LAN) connection and the camera come later."
+ "בטלפון PrintLog מתחבר דרך הענן של Bambu: היסטוריית ההדפסות, סטטוס חי ומסך המדפסת. חיבור ברשת הביתית ומצלמה יגיעו בהמשך.": "On the phone PrintLog connects through Bambu Cloud: print history, live status and the printer screen. Home-network (LAN) connection and the camera come later.",
+ "מצב תצוגה": "Theme",
+ "לפי המערכת": "Follow the system",
+ "בהיר": "Light",
+ "כהה": "Dark",
+ "להוריד אוטומטית את המודלים של ההדפסות לתצוגה בתלת-ממד, כשהאפליקציה פתוחה ומחוברת ל-Wi-Fi": "Download the 3D models of prints automatically while the app is open and on Wi-Fi"
 }

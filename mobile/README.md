@@ -34,6 +34,9 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
   user `u_<uid>` + the token, with `LiveWatcher` from `app/live.js` (shared with the desktop engine). It runs only
   while the app is in front and stops in the background. The mock (`test/mock-bambu.js`) also serves it at `/mqtt`.
   Headless emulator on the build PC: start it with `-gpu swiftshader_indirect` (without it the emulator quits when the WebView starts).
+- **Auto models**: `sync.prefetch` queues model downloads like the desktop, but only while the app is in front and on
+  Wi-Fi (`navigator.connection.type`), Android 11+ only; a Cloudflare block pauses it until the next refresh.
+- **Phone header**: search, printer pill and settings. Refresh is a pull-down on the list, the theme is in the settings.
 - **Sync**: on start, when the app comes back to the front (after 5+ minutes), every few minutes while it is
     open, and on "Refresh". Nothing runs while the app is in the background.
 - `src/app.js` checks `native.mobile` and hides what the phone can't do. On narrow screens (the phone, or a

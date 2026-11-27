@@ -397,7 +397,7 @@ textarea.notes:focus,.inp:focus{border-color:var(--accent);background:var(--pane
 .ver .va{display:flex;flex-direction:column;gap:4px}
 .hint{font-size:12.5px;color:var(--ink3);margin:6px 0 12px}
 
-.ppill{max-width:340px;overflow:hidden}
+.ppill{max-width:340px;overflow:hidden;min-width:34px}
 .ppill span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pdot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none;background:var(--line2)}
 .pdot.run{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}.pdot.idle{background:var(--ok)}.pdot.bad{background:var(--fail)}.pdot.off{background:var(--ink3)}
@@ -446,6 +446,10 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
 .toast.err{background:var(--fail);color:#fff}
 @keyframes tin{from{opacity:0;transform:translateY(6px)}}
 
+/* pull-to-refresh indicator (the phone) */
+.ptr{position:fixed;top:calc(4px + var(--sat, 0px));left:50%;transform:translate(-50%,-60px);z-index:60;width:36px;height:36px;border-radius:50%;background:var(--panel);box-shadow:0 4px 14px rgba(0,0,0,.25);display:grid;place-items:center;opacity:0;pointer-events:none;color:var(--ink3)}
+.ptr.on{opacity:1}.ptr.ready{color:var(--accent)}
+.ptr svg{width:18px;height:18px}
 .dialog{position:fixed;inset:0;background:rgba(10,8,5,.45);z-index:70;display:grid;place-items:center;padding:20px}
 .dialog .box{background:var(--panel);border-radius:16px;padding:20px;width:min(440px,100%);box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .dialog h3{margin:0 0 8px;font-size:17px;min-width:0;overflow-wrap:anywhere}
