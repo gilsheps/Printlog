@@ -18,7 +18,7 @@ function trimForPhone(box) {
   hideEl($('.alert-opts', box));
   hideEl($('[data-checkupd]', box));
   if (!native.sync.prefetch) { const i = $('#oautomodels', box); hideEl(i && i.closest('label')); } // models download when a print is opened
-  else { const i = $('#oautomodels', box); if (i && i.nextSibling) i.nextSibling.textContent = ' ' + _t('להוריד אוטומטית את המודלים של ההדפסות לתצוגה בתלת-ממד, כשהאפליקציה פתוחה ומחוברת ל-Wi-Fi') + ' '; }
+  else { const e = $('[data-amtext]', box); if (e) e.textContent = _t('להוריד אוטומטית את המודלים של ההדפסות לתצוגה בתלת-ממד, כשהאפליקציה פתוחה ומחוברת ל-Wi-Fi'); }
   // Google Drive archive and the models folder: from the folder row back to the section title
   const lib = $('[data-changelib]', box);
   for (let el = lib && lib.closest('.acct'); el; ) { const prev = el.previousElementSibling; hideEl(el); if (el.classList.contains('section-title')) break; el = prev; }
@@ -51,7 +51,8 @@ const I = {
   star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>',
   starO: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>',
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
-  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  // the title names the icon-only close buttons for screen readers (the language changes with a reload)
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><title>${_t('סגור')}</title><path d="M6 6l12 12M18 6 6 18"/></svg>`,
   all: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -388,8 +389,9 @@ async function rescan(first) {
     S.lastScan = Date.now();
     autoNames();
     renderAll();
-    if (!first && (r.added || r.moved)) toast(`${r.added ? r.added + _t(' מודלים חדשים') : ''}${r.added && r.moved ? ' · ' : ''}${r.moved ? r.moved + _t(' קבצים שהוזזו זוהו') : ''}`);
-    if (first && r.total === 0) toast(_t('לא נמצאו קבצי STL או 3MF בתיקייה הזו'));
+    if (!first && (r.added || r.moved)) toast(`${r.added ? (r.added === 1 ? _t('מודל חדש אחד') : r.added + _t(' מודלים חדשים')) : ''}${r.added && r.moved ? ' · ' : ''}${r.moved ? r.moved + _t(' קבצים שהוזזו זוהו') : ''}`);
+    // a cloud library (the phone, cloud view) has no folder to be empty
+    if (first && r.total === 0 && !S.internalLib && !MOBILE) toast(_t('לא נמצאו קבצי STL או 3MF בתיקייה הזו'));
   } catch (e) {
     toast(_t('הסריקה נכשלה: ') + e.message, true);
   }
@@ -727,7 +729,7 @@ async function nativeSettings() {
     const usesCloud = st.mode === 'cloud' || st.mode === 'both';
     const usesLan = st.mode === 'lan' || st.mode === 'both';
     box.innerHTML = _t`<div class="box wide settings">
-    <div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1">הגדרות וחיבור למדפסת</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
+    <div class="dhead"><h3 style="margin:0;flex:1">הגדרות וחיבור למדפסת</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
     ${d && st.mode !== 'off' ? _t`<div class="pstatus"><div class="prow"><span class="pdot ${hs.kind === 'ok' ? 'run' : hs.kind === 'login' ? 'bad' : 'off'}"></span><b>${hs.kind === 'ok' ? _t('הסנכרון פועל') : hs.kind === 'login' ? _t('צריך להתחבר מחדש לחשבון Bambu') : _t('הסנכרון לא פעיל')}</b><span style="margin-inline-start:auto;color:var(--ink3);font-size:12px">${h.lastSync ? _t('היסטוריה סונכרנה ') + fmtAgo(h.lastSync) : ''}</span></div>
       <dl class="kv"><dt>הדפסות שנקלטו</dt><dd>${(d.prints || []).length}${(S.unmatched || []).length ? _t` · <a href="#" data-goinbox>${S.unmatched.length} לא משויכות</a>` : ''}</dd>
       ${Object.values(d.printers || {}).map((p) => `<dt>${esc(p.name || _t('מדפסת'))}</dt><dd>${PSTATE[p.state] || p.state || '–'}${p.state === 'running' && p.progress != null ? ` ${p.progress}%` : ''}${p.job ? ` · ${esc(p.job)}` : ''} <span style="color:var(--ink3)">(${p.conn === 'lan' ? _t('רשת ביתית') : p.conn === 'cloud' ? _t('ענן') : esc(p.conn || '')})</span></dd>`).join('')}</dl>
@@ -771,7 +773,7 @@ async function nativeSettings() {
     ${!S.internalLib ? _t`<label class="chk"><input type="checkbox" id="oautomatch" ${st.options.autoMatch !== false ? 'checked' : ''}> לחפש בתיקייה קובץ שמתאים לכל הדפסה (לפי השם), ולהציג אותו במקום להוריד מ-Bambu</label>` : ''}
     ${usesLan ? _t`<label class="chk"><input type="checkbox" id="otimelapse" ${st.options.timelapse !== false ? 'checked' : ''}> לייבא טיימלפס מהמדפסת לכל הדפסה (רק כשהמדפסת זמינה ברשת הביתית)</label>
     <label class="chk" style="margin-inline-start:22px"><input type="checkbox" id="otldelete" ${st.options.timelapseDelete ? 'checked' : ''}> אחרי הייבוא, למחוק את הטיימלפס מהמדפסת כדי לפנות מקום</label>` : ''}
-    ${usesCloud ? _t`<label class="chk"><input type="checkbox" id="oautomodels" ${st.options.autoModels !== false ? 'checked' : ''}> להוריד ברקע מ-Bambu את המודלים של ההדפסות, לתצוגה בתלת-ממד <span class="hint" data-msize style="display:inline"></span></label>` : ''}
+    ${usesCloud ? _t`<label class="chk"><input type="checkbox" id="oautomodels" ${st.options.autoModels !== false ? 'checked' : ''}><span><span data-amtext>להוריד ברקע מ-Bambu את המודלים של ההדפסות, לתצוגה בתלת-ממד</span> <span class="hint" data-msize style="display:inline;white-space:nowrap"></span></span></label>` : ''}
     <label class="chk"><input type="checkbox" id="ologin" ${st.options.openAtLogin ? 'checked' : ''}> הפעל עם המחשב (ברקע)</label>
     <label class="chk"><input type="checkbox" id="otray" ${st.options.closeToTray ? 'checked' : ''}> כשסוגרים את החלון, להמשיך לרוץ ברקע. בלי זה, ההיסטוריה נמשכת מ-Bambu בכל פתיחה ובלחיצה על „רענן”.</label>
     <div class="section-title">ארכיון ב-Google Drive</div>
@@ -2158,7 +2160,7 @@ async function loadView(path) {
       const dims = beds ? viewer.showOnBeds(parts, beds) : viewer.show(parts);
       const tri = parts.reduce((a, p) => a + p.positions.length / 9, 0);
       $('#dims').classList.remove('hidden');
-      $('#dims').innerHTML = _t`<span class="ltr">${dims.x.toFixed(1)} × ${dims.y.toFixed(1)} × ${dims.z.toFixed(1)} mm</span> · ${Math.round(parsed.meta.simplified ? (parsed.meta.triangles * tri) / parsed.meta.simplified : tri).toLocaleString(loc())} משולשים${parsed.meta.simplified ? _t(' · מוצג מפושט') : ''}`;
+      $('#dims').innerHTML = _t`<span class="ltr">${dims.x.toFixed(1)} × ${dims.y.toFixed(1)} × ${dims.z.toFixed(1)} mm</span> · <bdi>${Math.round(parsed.meta.simplified ? (parsed.meta.triangles * tri) / parsed.meta.simplified : tri).toLocaleString(loc())} משולשים</bdi>${parsed.meta.simplified ? _t(' · מוצג מפושט') : ''}`;
       const pe = $('#plates');
       pe.classList.toggle('hidden', plates.length < 2);
       S.viewPlate = id || null;

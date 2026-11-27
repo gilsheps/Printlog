@@ -1,6 +1,6 @@
 {
   "name": "printlog",
-  "version": "1.1.35",
+  "version": "1.1.36",
   "description": "PrintLog – יומן הדפסות תלת-ממד מ-Bambu Lab, עם ספריית STL / 3MF",
   "main": "app/main.js",
   "scripts": {
@@ -10,11 +10,14 @@
     "start": "npm run app:prepare && electron .",
     "dist": "npm run app:prepare && electron-builder",
     "dist:mac": "npm run app:prepare && electron-builder --mac",
-    "dist:win": "npm run app:prepare && electron-builder --win"
+    "dist:win": "npm run app:prepare && electron-builder --win",
+    "test:ui": "playwright test -c test/ui/playwright.config.js",
+    "test:desktop": "npm run app:prepare && node test/desktop/smoke.test.js"
   },
   "author": "Gil Sheps",
   "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "acorn": "8.11.3",
     "acorn-walk": "8.3.2",
     "electron": "^33.2.1",

@@ -1,0 +1,482 @@
+// Desktop regression gate for PrintLog's Electron app (the renderer is shared with the phone app).
+// Plain Node script: exit 0 = every check passed. Run with `npm run test:desktop`.
+// Two launches, each with a throwaway profile + library in a temp folder:
+//   1. LAN mode against a fake printer (TLS MQTT broker on 127.0.0.1:8883)
+//   2. cloud mode against the fake Bambu Cloud (mobile/test/mock-bambu.js, via PRINTLOG_BAMBU_TEST_BASE)
+'use strict';
+const { _electron: electron } = require('@playwright/test');
+const fs = require('fs'), path = require('path'), os = require('os'), tls = require('tls'), net = require('net'), cp = require('child_process');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SHOTS = path.join(__dirname, 'shots');
+const T0 = Date.now();
+const results = [];
+const cleanups = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const elapsed = () => ((Date.now() - T0) / 1000).toFixed(1) + 's';
+
+async function check(name, fn) {
+  try { const note = await fn(); results.push({ name, ok: true }); console.log(`PASS  ${name}${note ? ' (' + note + ')' : ''}`); }
+  catch (e) { results.push({ name, ok: false, err: e }); console.log(`FAIL  ${name}\n      ${String((e && e.message) || e).split('\n').slice(0, 6).join('\n      ')}`); }
+}
+function skip(name, why) { results.push({ name, ok: true, skipped: true }); console.log(`SKIP  ${name} (${why})`); }
+const assert = (c, msg) => { if (!c) throw new Error(msg); };
+
+/* ---------------- temp folders, fixtures, certificate */
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'printlog-desktop-'));
+cleanups.push(() => { for (let i = 0; i < 5; i++) { try { fs.rmSync(TMP, { recursive: true, force: true }); return; } catch { cp.spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},400)']); } } });
+
+function makeFixtures(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const py of process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python']) {
+    const r = cp.spawnSync(py, [path.join(ROOT, 'fixtures', 'make_fixtures.py'), dir], { encoding: 'utf8' });
+    if (r.status === 0) return 'python';
+  }
+  // no Python: write the STL part of fixtures/make_fixtures.py (no 3MF files)
+  const torus = (R, r, nu = 48, nv = 24, z0 = 7) => {
+    const out = [];
+    const p = (i, j) => { const a = 2 * Math.PI * i / nu, b = 2 * Math.PI * j / nv; return [(R + r * Math.cos(b)) * Math.cos(a), (R + r * Math.cos(b)) * Math.sin(a), z0 + r * Math.sin(b)]; };
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1); out.push([a, b, c], [a, c, d]); }
+    return out;
+  };
+  const stl = (file, t) => {
+    const b = Buffer.alloc(84 + t.length * 50); b.writeUInt32LE(t.length, 80);
+    t.forEach((f, k) => { let o = 84 + k * 50 + 12; for (const v of f) for (const x of v) { b.writeFloatLE(x, o); o += 4; } });
+    fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, b);
+  };
+  stl(path.join(dir, 'Toys', 'donut.stl'), torus(20, 7));
+  stl(path.join(dir, 'Toys', 'donut_v2.stl'), torus(22, 6));
+  const box = (w, d, h) => { const v = [[0, 0, 0], [w, 0, 0], [w, d, 0], [0, d, 0], [0, 0, h], [w, 0, h], [w, d, h], [0, d, h]]; return [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]].map((f) => f.map((i) => v[i])); };
+  stl(path.join(dir, 'כלים', 'קופסה.stl'), box(40, 20, 10));
+  stl(path.join(dir, 'cube.stl'), box(30, 30, 30));
+  return 'js (STL only)';
+}
+
+function findOpenssl() {
+  const c = ['openssl'];
+  if (process.platform === 'win32') c.push('C:\\Program Files\\Git\\usr\\bin\\openssl.exe', 'C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe');
+  return c.find((x) => cp.spawnSync(x, ['version'], { encoding: 'utf8' }).status === 0);
+}
+function certs() {
+  const d = process.env.CERTDIR;
+  if (d && fs.existsSync(path.join(d, 'k.pem'))) return { key: fs.readFileSync(path.join(d, 'k.pem')), cert: fs.readFileSync(path.join(d, 'c.pem')), how: 'CERTDIR' };
+  const ossl = findOpenssl();
+  if (!ossl) return null;
+  const k = path.join(TMP, 'k.pem'), c = path.join(TMP, 'c.pem');
+  const r = cp.spawnSync(ossl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', k, '-out', c, '-days', '2', '-subj', '/CN=01S00TESTPRINTER'], { encoding: 'utf8' });
+  if (r.status !== 0 || !fs.existsSync(c)) return null;
+  return { key: fs.readFileSync(k), cert: fs.readFileSync(c), how: 'openssl' };
+}
+
+/* ---------------- fake LAN printer: minimal MQTT 3.1.1 broker over TLS */
+const SERIAL = 'SER1';
+const enc = (n) => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; o.push(d); } while (n); return Buffer.from(o); };
+const pkt = (t, b) => Buffer.concat([Buffer.from([t]), enc(b.length), b]);
+const s16 = (s) => { const b = Buffer.from(s); const l = Buffer.alloc(2); l.writeUInt16BE(b.length); return Buffer.concat([l, b]); };
+function fakePrinter(cred) {
+  const st = { connects: 0, goodPass: false, subs: 0, pushall: 0, sock: null, sockets: new Set() };
+  const srv = tls.createServer({ key: cred.key, cert: cred.cert }, (s) => {
+    st.sockets.add(s);
+    let buf = Buffer.alloc(0);
+    s.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 2) {
+        let mult = 1, len = 0, i = 1, b;
+        do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mult; mult *= 128; } while (b & 128);
+        if (buf.length < i + len) return;
+        const type = buf[0] >> 4, body = buf.subarray(i, i + len);
+        buf = buf.subarray(i + len);
+        if (type === 1) { st.connects++; st.goodPass = body.includes(Buffer.from('12345678')); s.write(pkt(0x20, Buffer.from([0, st.goodPass ? 0 : 4]))); }
+        else if (type === 8) { st.subs++; st.sock = s; s.write(pkt(0x90, Buffer.concat([body.subarray(0, 2), Buffer.from([0])]))); }
+        else if (type === 3 && body.includes(Buffer.from('pushall'))) st.pushall++;
+        else if (type === 12) s.write(pkt(0xd0, Buffer.alloc(0)));
+      }
+    });
+    s.on('error', () => {});
+    s.on('close', () => { st.sockets.delete(s); if (st.sock === s) st.sock = null; });
+  });
+  st.report = (print) => { if (!st.sock) throw new Error('printer not subscribed'); st.sock.write(pkt(0x30, Buffer.concat([s16(`device/${SERIAL}/report`), Buffer.from(JSON.stringify({ print }))]))); };
+  st.listen = () => new Promise((res, rej) => { srv.once('error', rej); srv.listen(8883, '127.0.0.1', res); });
+  st.close = () => { for (const s of st.sockets) s.destroy(); srv.close(); };
+  return st;
+}
+
+/* ---------------- app launch */
+function profile(name, cfg) {
+  const home = path.join(TMP, name + '-home');
+  const userData = path.join(home, 'userData');
+  fs.mkdirSync(userData, { recursive: true });
+  // cfgVer + lang set so the app does not rewrite the file on start; no token here touches the OS keychain
+  fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ cfgVer: 2, ...cfg }));
+  return { home, userData };
+}
+async function launch(name, prof, extraEnv = {}) {
+  const env = { ...process.env, HOME: prof.home, XDG_CONFIG_HOME: path.join(prof.home, '.config'), PRINTLOG_TEST_USERDATA: prof.userData, ...extraEnv };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ args: [ROOT, '--no-sandbox'], env, timeout: 45000 });
+  const proc = app.process();
+  cleanups.unshift(() => { try { if (proc.exitCode == null) proc.kill('SIGKILL'); } catch { } });
+  const h = { app, name, mainErrors: [], pageErrors: [], consoleErrors: [], log: [] };
+  const onOut = (d) => {
+    const s = String(d);
+    h.log.push(s);
+    if (/A JavaScript error occurred in the main process|Uncaught Exception|UnhandledPromiseRejection|unhandledRejection/i.test(s)) h.mainErrors.push(s.trim().slice(0, 500));
+    if (process.env.DEBUG_DESKTOP) process.stdout.write(`[${name}] ` + s);
+  };
+  proc.stdout.on('data', onOut);
+  proc.stderr.on('data', onOut);
+  // catch main-process exceptions from here on (registered in the main process)
+  await app.evaluate(() => {
+    global.__testErrors = [];
+    process.on('uncaughtException', (e) => global.__testErrors.push('uncaughtException: ' + (e && e.stack || e)));
+    process.on('unhandledRejection', (e) => global.__testErrors.push('unhandledRejection: ' + (e && e.stack || e)));
+  });
+  const win = await app.firstWindow({ timeout: 30000 });
+  h.win = win;
+  win.on('pageerror', (e) => { h.pageErrors.push(e.message); console.log(`      [${name}] pageerror: ${e.message}`); });
+  win.on('console', (m) => { if (m.type() === 'error') h.consoleErrors.push(m.text().slice(0, 300)); });
+  h.size = async (w, hgt) => {
+    await app.evaluate(({ BrowserWindow }, [w, hgt]) => { const b = BrowserWindow.getAllWindows()[0]; b.setContentSize(w, hgt); }, [w, hgt]);
+    const ok = await win.waitForFunction(([w, hgt]) => window.innerWidth === w && window.innerHeight === hgt, [w, hgt], { timeout: 3000 }).then(() => true, () => false);
+    if (!ok) {
+      // the screen is smaller than the window (e.g. a 1440x900 laptop): emulate the viewport instead
+      const got = await win.evaluate(() => `${innerWidth}x${innerHeight}`);
+      await win.setViewportSize({ width: w, height: hgt });
+      await win.waitForFunction(([w, hgt]) => window.innerWidth === w && window.innerHeight === hgt, [w, hgt], { timeout: 5000 });
+      if (!h.sizeNote) { h.sizeNote = 1; console.log(`      note: window could only be ${got} on this screen, viewport emulated at ${w}x${hgt}`); }
+    }
+  };
+  h.shot = (f) => win.screenshot({ path: path.join(SHOTS, f) }).catch((e) => console.log('      screenshot failed', f, e.message));
+  h.mainExceptions = async () => [...h.mainErrors, ...(await app.evaluate(() => global.__testErrors || []).catch(() => []))];
+  h.close = async () => {
+    await Promise.race([app.close().catch(() => {}), sleep(8000)]);
+    try { if (proc.exitCode == null) proc.kill('SIGKILL'); } catch { }
+  };
+  return h;
+}
+
+/* ---------------- shared UI helpers */
+const visible = (win, sel) => win.locator(sel).first().isVisible();
+async function mustBeVisible(win, sels) {
+  const missing = [];
+  for (const s of sels) if (!(await win.locator(s).first().isVisible().catch(() => false))) missing.push(s);
+  assert(!missing.length, 'not visible: ' + missing.join(', '));
+}
+async function nav(win, val) {
+  await win.click(`#side [data-nav="view"][data-val="${val}"]`);
+  await win.waitForSelector(`#side [data-nav="view"][data-val="${val}"].active`, { timeout: 5000 });
+  await sleep(300);
+}
+async function openSettings(win) {
+  await win.click('#settings');
+  await win.waitForSelector('.dialog .settings', { timeout: 5000 });
+}
+async function closeSettings(win) {
+  await win.click('.dialog .settings .dhead [data-close]');
+  await win.waitForSelector('.dialog .settings', { state: 'detached', timeout: 5000 });
+}
+async function waitLibrary(win) {
+  await win.waitForSelector('#rescan', { timeout: 30000 });
+  await win.waitForFunction(() => window.__shelf && window.__shelf.lib && !window.__shelf.S.scanning && Object.keys(window.__shelf.lib.data.models || {}).length > 0, null, { timeout: 30000 });
+}
+
+/* =============================================================== run 1: LAN + library */
+async function runLan(cred) {
+  const lib = path.join(TMP, 'lan-lib');
+  const how = makeFixtures(lib);
+  const nFiles = (function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(stl|3mf)$/i.test(e.name) ? 1 : 0), 0); })(lib);
+  console.log(`      fixtures: ${nFiles} model files (${how})`);
+  const prof = profile('lan', { library: lib, mode: 'lan', printers: [{ serial: SERIAL, name: 'P2S', model: 'P2S', ip: '127.0.0.1', access_code: '12345678' }], options: { lang: 'he', notify: false, autoUpdate: false, openAtLogin: false, closeToTray: false } });
+  let printer = null;
+  if (cred) {
+    printer = fakePrinter(cred);
+    try { await printer.listen(); cleanups.unshift(() => printer.close()); }
+    catch (e) { console.log(`      fake printer could not listen on 127.0.0.1:8883 (${e.code || e.message})`); printer = null; }
+  }
+  const h = await launch('lan', prof);
+  const { win } = h;
+  try {
+    await check('launch: first window loads (1360x860)', async () => {
+      await win.waitForLoadState('domcontentloaded');
+      await h.size(1360, 860);
+      await waitLibrary(win);
+      return elapsed();
+    });
+    await check('launch: window.shelfNative exists, native.mobile is falsy', async () => {
+      const r = await win.evaluate(() => ({ has: !!window.shelfNative, mobile: !!(window.shelfNative && window.shelfNative.mobile), keys: Object.keys(window.shelfNative || {}).length }));
+      assert(r.has, 'window.shelfNative missing');
+      assert(!r.mobile, 'shelfNative.mobile is truthy on the desktop');
+    });
+    await check('layout: phone media query (max-width:600px) is off, sidebar shown', async () => {
+      assert(!(await win.evaluate(() => matchMedia('(max-width:600px)').matches)), 'phone CSS active at 1360px');
+      await mustBeVisible(win, ['#side', '#side .nav-item']);
+    });
+
+    await check('library: grid renders model cards', async () => {
+      await nav(win, 'all');
+      await win.waitForSelector('#grid .card[data-id]', { timeout: 10000 });
+      const n = await win.locator('#grid .card[data-id]').count();
+      const models = await win.evaluate(() => Object.keys(window.__shelf.lib.data.models).length);
+      assert(n >= 3, `only ${n} cards`);
+      return `${n} cards, ${models} models`;
+    });
+    await h.shot('01_all_files.png');
+    for (const [val, label, shot] of [['ok', 'successful prints', '02_ok.png'], ['history', 'all prints (history)', '03_history.png'], ['stats', 'statistics', '04_stats.png'], ['fail', 'failed prints', null], ['all', 'all files', null]]) {
+      await check(`views: "${label}" opens without errors`, async () => {
+        const before = h.pageErrors.length;
+        await nav(win, val);
+        await win.waitForFunction(() => document.querySelector('#grid') && document.querySelector('#grid').innerHTML.trim().length > 0, null, { timeout: 5000 });
+        assert(h.pageErrors.length === before, 'pageerror: ' + h.pageErrors.slice(before).join(' | '));
+      });
+      if (shot) await h.shot(shot);
+    }
+
+    await check('desktop UI: header controls are visible (not hidden by phone code)', async () => {
+      await mustBeVisible(win, ['#rescan', '#theme', '#settings', '#ppill', '.folder-chip', 'header.top label:has(#addfiles)', '#q']);
+    });
+    await check('desktop UI: theme toggle button flips data-theme', async () => {
+      const a = await win.evaluate(() => document.documentElement.dataset.theme || '');
+      await win.click('#theme');
+      const b = await win.evaluate(() => document.documentElement.dataset.theme || '');
+      await win.click('#theme');
+      const c = await win.evaluate(() => document.documentElement.dataset.theme || '');
+      assert(b && b !== a && c !== b, `theme did not toggle (${a} -> ${b} -> ${c})`);
+    });
+    await check('desktop UI: refresh button rescans', async () => {
+      await win.click('#rescan');
+      await win.waitForFunction(() => !window.__shelf.S.scanning && !window.__shelf.S.refreshing, null, { timeout: 15000 });
+      await win.waitForSelector('#grid .card[data-id]', { timeout: 5000 });
+    });
+
+    // ---- live status from the fake printer (app/live.js LiveWatcher inside the desktop engine)
+    if (!printer) skip('LAN: live status from the fake printer', cred ? 'port 8883 busy' : 'no certificate: set CERTDIR or install openssl');
+    else {
+      await check('LAN: engine connects to the printer with the access code and subscribes', async () => {
+        const t = Date.now();
+        while (!(printer.sock && printer.pushall) && Date.now() - t < 20000) await sleep(200);
+        assert(printer.connects > 0, 'no MQTT CONNECT reached the fake printer');
+        assert(printer.goodPass, 'access code missing in CONNECT');
+        assert(printer.sock, 'no SUBSCRIBE');
+        assert(printer.pushall, 'no pushall request');
+        return `${((Date.now() - t) / 1000).toFixed(1)}s`;
+      });
+      await check('LAN: RUNNING report reaches the printer pill (state + 37%)', async () => {
+        printer.report({ gcode_state: 'PREPARE', subtask_name: 'donut', mc_percent: 0 });
+        await sleep(300);
+        printer.report({ gcode_state: 'RUNNING', subtask_name: 'donut', mc_percent: 37, mc_remaining_time: 42, layer_num: 5, total_layer_num: 80, nozzle_temper: 220, bed_temper: 55 });
+        await win.waitForFunction(() => { const p = document.querySelector('#ppill'); return p && /37%/.test(p.textContent) && p.querySelector('.pdot.run'); }, null, { timeout: 20000 });
+        return (await win.textContent('#ppill')).trim();
+      });
+      await h.shot('05_lan_running.png');
+      await check('LAN: printer screen opens from the pill, camera area present (desktop)', async () => {
+        await win.click('#ppill');
+        await win.waitForSelector('.dialog .printer-screen', { timeout: 5000 });
+        await win.waitForFunction(() => { const b = document.querySelector('.printer-screen .pr-body'); return b && !b.querySelector('.spin'); }, null, { timeout: 8000 });
+        assert(await win.locator('.printer-screen [data-cam]').count(), 'camera area [data-cam] removed on the desktop');
+        await mustBeVisible(win, ['.printer-screen [data-psettings]', '.printer-screen [data-close]']);
+        await h.shot('06_printer_screen.png');
+        await win.click('.printer-screen [data-close]');
+        await win.waitForSelector('.dialog .printer-screen', { state: 'detached', timeout: 5000 });
+      });
+      await check('LAN: FINISH report records a live print in the sync file', async () => {
+        printer.report({ gcode_state: 'FINISH', subtask_name: 'donut', mc_percent: 100 });
+        const f = path.join(lib, '.shelf', 'printer-sync.json');
+        const t = Date.now();
+        let sync = null;
+        while (Date.now() - t < 10000) {
+          try { sync = JSON.parse(fs.readFileSync(f, 'utf8')); if (sync.prints.some((p) => p.source === 'lan-live' && p.result === 'ok')) break; } catch { }
+          await sleep(300);
+        }
+        assert(sync && sync.prints.some((p) => p.source === 'lan-live' && p.result === 'ok'), 'no lan-live print in printer-sync.json');
+        await win.waitForFunction(() => !/37%/.test(document.querySelector('#ppill').textContent), null, { timeout: 10000 });
+        return `printer state ${sync.printers[SERIAL] && sync.printers[SERIAL].state}`;
+      });
+    }
+
+    // ---- settings dialog
+    await check('settings: opens, sticky header .dhead with a visible close X', async () => {
+      await openSettings(win);
+      await mustBeVisible(win, ['.settings .dhead', '.settings .dhead [data-close]']);
+      const pos = await win.evaluate(() => getComputedStyle(document.querySelector('.settings .dhead')).position);
+      return `.dhead position: ${pos}`;
+    });
+    await h.shot('07_settings.png');
+    await check('settings: desktop sections visible (modes, LAN printer, alerts, login/tray, folder)', async () => {
+      const modes = await win.locator('.settings .seg.modes [data-mode]').count();
+      assert(modes === 4, `${modes} mode buttons`);
+      await mustBeVisible(win, [
+        '.settings .seg.modes', '.settings [data-mode="cloud"]', '.settings [data-mode="lan"]', '.settings [data-mode="both"]', '.settings [data-mode="off"]',
+        '.settings [data-mode="lan"].on', '.settings [data-pf="ip"]', '.settings [data-pf="access_code"]', '.settings [data-discover]', '.settings [data-addp]',
+        '.settings #onotify', '.settings .alert-opts', '.settings #oapause', '.settings #oafirst', '.settings #oaten', '.settings #oaams',
+        '.settings #ologin', '.settings #otray', '.settings #oautoupd', '.settings [data-checkupd]', '.settings #otimelapse',
+        '.settings [data-changelib]', '.settings #otheme', '.settings #olang', '.settings #ostart',
+      ]);
+      if (printer) await mustBeVisible(win, ['.settings [data-openps]']);
+    });
+    await check('settings: "both" mode shows LAN fields and the Bambu sign-in', async () => {
+      await win.click('.settings [data-mode="both"]');
+      await mustBeVisible(win, ['.settings [data-mode="both"].on', '.settings [data-pf="ip"]', '.settings #lemail', '.settings #oautomodels']);
+      await win.click('.settings [data-mode="lan"]');
+      await mustBeVisible(win, ['.settings [data-mode="lan"].on']);
+    });
+    await check('settings: theme select #otheme sets document data-theme', async () => {
+      const th = () => win.evaluate(() => document.documentElement.dataset.theme);
+      await win.selectOption('.settings #otheme', 'dark');
+      assert((await th()) === 'dark', 'dark not applied: ' + (await th()));
+      await win.selectOption('.settings #otheme', 'light');
+      assert((await th()) === 'light', 'light not applied: ' + (await th()));
+      await win.selectOption('.settings #otheme', '');
+      assert((await th()) === undefined, 'system theme still sets data-theme: ' + (await th()));
+    });
+    await check('settings: close X closes the dialog', async () => { await closeSettings(win); });
+    await check('settings: save writes the options to config.json', async () => {
+      await openSettings(win);
+      await win.uncheck('.settings #oafirst');
+      await win.click('.settings [data-save]');
+      await win.waitForSelector('.dialog .settings', { state: 'detached', timeout: 5000 });
+      await win.waitForSelector('.toast', { timeout: 5000 });
+      const c = JSON.parse(fs.readFileSync(path.join(prof.userData, 'config.json'), 'utf8'));
+      assert(c.options.alertFirstLayer === false, 'alertFirstLayer not saved');
+      assert(c.mode === 'lan' && c.printers[0] && c.printers[0].ip === '127.0.0.1', 'mode/printers changed by save');
+      assert(c.options.openAtLogin === false, 'openAtLogin flipped by save');
+    });
+    for (const [to, word] of [['en', 'Refresh'], ['he', 'רענן']]) {
+      await check(`settings: language switch to ${to} re-renders without errors`, async () => {
+        const before = h.pageErrors.length;
+        await openSettings(win);
+        await win.selectOption('.settings #olang', to);
+        await Promise.all([win.waitForEvent('load', { timeout: 15000 }), win.click('.settings [data-save]')]);
+        await waitLibrary(win);
+        await win.waitForFunction((w) => document.querySelector('#rescan').textContent.includes(w), word, { timeout: 10000 });
+        const r = await win.evaluate(() => ({ lang: document.documentElement.lang, dir: document.documentElement.dir }));
+        assert(r.lang === to && r.dir === (to === 'en' ? 'ltr' : 'rtl'), `html lang/dir ${r.lang}/${r.dir}`);
+        await win.waitForSelector('#grid > *', { timeout: 10000 });
+        assert(h.pageErrors.length === before, 'pageerror: ' + h.pageErrors.slice(before).join(' | '));
+        if (to === 'en') { await openSettings(win); await h.shot('08_settings_en.png'); await closeSettings(win); }
+      });
+    }
+
+    // ---- 3D view
+    await check('model: opening a card shows #stage and #dims, Esc closes', async () => {
+      await nav(win, 'all');
+      const card = win.locator('#grid .card[data-id]', { hasText: /donut/i }).first();
+      await ((await card.count()) ? card : win.locator('#grid .card[data-id]').first()).click();
+      await win.waitForSelector('#modal #stage', { timeout: 5000 });
+      await win.waitForSelector('#stage canvas', { timeout: 10000 });
+      await win.waitForSelector('#dims:not(.hidden)', { timeout: 20000 });
+      const dims = (await win.textContent('#dims')).trim();
+      assert(/\d+(\.\d)? × \d+(\.\d)? × \d+(\.\d)? mm/.test(dims), 'unexpected dims: ' + dims);
+      await h.shot('09_model.png');
+      await win.keyboard.press('Escape');
+      await win.waitForSelector('#modal #stage', { state: 'detached', timeout: 5000 });
+      return dims.split('·')[0].trim();
+    });
+
+    // ---- a narrow desktop window
+    await check('narrow window 900x700: desktop controls still visible, phone CSS off', async () => {
+      await h.size(900, 700);
+      await sleep(300);
+      assert(!(await win.evaluate(() => matchMedia('(max-width:600px)').matches)), 'phone media query matches at 900px');
+      await mustBeVisible(win, ['#rescan', '#theme', '#settings', '#ppill', '#side', '#grid .card[data-id]']);
+      await h.shot('10_narrow.png');
+      await openSettings(win);
+      await mustBeVisible(win, ['.settings .dhead [data-close]', '.settings .seg.modes', '.settings #ologin', '.settings #otray', '.settings .alert-opts', '.settings [data-changelib]']);
+      await h.shot('11_narrow_settings.png');
+      await closeSettings(win);
+      await nav(win, 'stats');
+      await h.shot('12_narrow_stats.png');
+      await h.size(1360, 860);
+    });
+    if (printer) await check('LAN: engine reconnected after each settings save', async () => { assert(printer.connects >= 2, `${printer.connects} connect(s)`); return `${printer.connects} connects`; });
+
+    await check('run 1 (LAN): no pageerror in the renderer', async () => { assert(!h.pageErrors.length, h.pageErrors.join(' | ')); });
+    await check('run 1 (LAN): no uncaught exception in the main process', async () => { const m = await h.mainExceptions(); assert(!m.length, m.join('\n')); });
+    if (h.consoleErrors.length) console.log(`      note: ${h.consoleErrors.length} console.error line(s) in run 1, e.g. ${h.consoleErrors.slice(0, 3).join(' | ')}`);
+  } finally {
+    await h.close();
+    if (printer) printer.close();
+  }
+}
+
+/* =============================================================== run 2: cloud (fake Bambu Cloud) */
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+async function runCloud() {
+  const port = await freePort();
+  const mock = cp.spawn(process.execPath, [path.join(ROOT, 'mobile', 'test', 'mock-bambu.js'), String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  cleanups.unshift(() => { try { mock.kill(); } catch { } });
+  let mockOut = '';
+  mock.stdout.on('data', (d) => { mockOut += d; });
+  mock.stderr.on('data', (d) => { mockOut += d; });
+  const t = Date.now();
+  while (!/mock Bambu Cloud on/.test(mockOut) && Date.now() - t < 10000 && mock.exitCode == null) await sleep(100);
+  if (!/mock Bambu Cloud on/.test(mockOut)) { await check('cloud: fake Bambu Cloud starts', async () => { throw new Error(mockOut || 'no output'); }); return; }
+  // the mock's fixed test token (same recipe as mobile/test/mock-bambu.js); no cloud.user, so no MQTT to the real Bambu host
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const token = `${b64({ alg: 'none' })}.${b64({ username: 'u_1000001' })}.test`;
+  const lib = path.join(TMP, 'cloud-lib');
+  makeFixtures(lib);
+  const prof = profile('cloud', {
+    library: lib, mode: 'cloud', cloud: { email: 'tester@example.com', region: 'global', token },
+    printers: [{ serial: '01P00TEST000001', name: 'Workshop P2S', model: 'P2S' }, { serial: '03A00TEST000002', name: 'Desk A1', model: 'A1' }],
+    options: { lang: 'he', notify: false, autoUpdate: false, autoModels: false, openAtLogin: false, closeToTray: false },
+  });
+  const h = await launch('cloud', prof, { PRINTLOG_BAMBU_TEST_BASE: `http://127.0.0.1:${port}` });
+  const { win } = h;
+  try {
+    await check('cloud: app loads in cloud mode', async () => { await win.waitForLoadState('domcontentloaded'); await h.size(1360, 860); await waitLibrary(win); });
+    await check('cloud: print history imported from the fake Bambu Cloud', async () => {
+      await win.waitForFunction(() => window.__shelf.S.sync && (window.__shelf.S.sync.prints || []).filter((p) => p.source === 'cloud').length >= 40, null, { timeout: 30000 });
+      await nav(win, 'history');
+      await win.waitForFunction(() => { const c = document.querySelector('#side [data-nav="view"][data-val="history"] .count'); return c && +c.textContent > 0; }, null, { timeout: 10000 });
+      return `${await win.evaluate(() => window.__shelf.S.sync.prints.length)} prints, history count ${(await win.textContent('#side [data-nav="view"][data-val="history"] .count')).trim()}`;
+    });
+    await h.shot('13_cloud_history.png');
+    for (const v of ['ok', 'stats']) await check(`cloud: "${v}" view renders`, async () => { const b = h.pageErrors.length; await nav(win, v); assert(h.pageErrors.length === b, h.pageErrors.slice(b).join(' | ')); });
+    await h.shot('14_cloud_stats.png');
+    await check('cloud: settings show the signed-in account and sync button', async () => {
+      await openSettings(win);
+      await mustBeVisible(win, ['.settings [data-mode="cloud"].on', '.settings [data-syncnow]', '.settings [data-logout]', '.settings .seg.modes', '.settings #oautomodels', '.settings .alert-opts']);
+      assert((await win.textContent('.settings .acct')).includes('tester@example.com'), 'account email not shown');
+      await h.shot('15_cloud_settings.png');
+      await closeSettings(win);
+    });
+    await check('cloud: refresh button pulls history again (sync:now)', async () => {
+      const before = (mockOut.match(/my\/tasks/g) || []).length;
+      await win.click('#rescan');
+      await win.waitForFunction(() => !window.__shelf.S.refreshing, null, { timeout: 20000 });
+      const after = (mockOut.match(/my\/tasks/g) || []).length;
+      assert(after > before, 'no request to /my/tasks after refresh');
+    });
+    await check('run 2 (cloud): no pageerror in the renderer', async () => { assert(!h.pageErrors.length, h.pageErrors.join(' | ')); });
+    await check('run 2 (cloud): no uncaught exception in the main process', async () => { const m = await h.mainExceptions(); assert(!m.length, m.join('\n')); });
+    if (h.consoleErrors.length) console.log(`      note: ${h.consoleErrors.length} console.error line(s) in run 2, e.g. ${h.consoleErrors.slice(0, 3).join(' | ')}`);
+  } finally {
+    await h.close();
+    try { mock.kill(); } catch { }
+  }
+}
+
+/* =============================================================== main */
+async function cleanup() { for (const f of cleanups.splice(0)) { try { await f(); } catch { } } }
+let exiting = false;
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (exiting) return; exiting = true; console.log('\ninterrupted, cleaning up'); await cleanup(); process.exit(130); });
+
+(async () => {
+  fs.mkdirSync(SHOTS, { recursive: true });
+  if (!fs.existsSync(path.join(ROOT, 'app', 'renderer', 'index.html'))) throw new Error('app/renderer/index.html missing: run `npm run app:prepare` (or `npm run test:desktop`)');
+  console.log(`PrintLog desktop smoke test · ${process.platform} · electron ${require('electron/package.json').version}`);
+  const cred = certs();
+  if (cred) console.log(`      fake printer certificate: ${cred.how}`);
+  console.log('--- run 1: LAN mode + local library');
+  await runLan(cred);
+  console.log('--- run 2: cloud mode (fake Bambu Cloud)');
+  await runCloud();
+})()
+  .catch((e) => { results.push({ name: 'harness', ok: false, err: e }); console.log('FAIL  harness: ' + ((e && e.stack) || e)); })
+  .finally(async () => {
+    await cleanup();
+    const fails = results.filter((r) => !r.ok), skips = results.filter((r) => r.skipped);
+    console.log(`\n${fails.length ? 'FAILED' : 'PASSED'}: ${results.length - fails.length - skips.length} passed, ${fails.length} failed, ${skips.length} skipped · ${elapsed()} · screenshots in test/desktop/shots/`);
+    for (const f of fails) console.log(`  - ${f.name}`);
+    process.exit(fails.length ? 1 : 0);
+  });

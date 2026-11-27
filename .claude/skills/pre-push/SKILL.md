@@ -16,7 +16,15 @@ Run these in order. Stop at the first failure, fix it, and start again from step
    - New Hebrew text must go through `_t` (tagged template or `_t('…')`) and get an English entry
      in `app/lang-en.json` with the same `{}` placeholders. The key is the Hebrew text exactly as written.
 
-2. **Code review of the change**: review what `git log origin/main..HEAD` and `git diff origin/main` contain
+2. **UI and desktop tests** (agents: `unit-tester` for step 1's tests, `ui-tester` for these; run them in parallel):
+   - `npm run test:desktop`: launches the real Electron app with a throwaway profile. **Required before every
+     release, including an Android-only one**: the renderer (`src/`) is shared, so a phone change can break the
+     desktop. If it fails, no release, desktop or Android.
+   - `npm run test:ui`: Playwright on phone, tablet and desktop sizes, Hebrew + English, light + dark. Look at
+     `test/ui/shots/` too.
+   - Android release: also install the build on the emulator on `buildpc` and open the changed screens.
+
+3. **Code review of the change**: review what `git log origin/main..HEAD` and `git diff origin/main` contain
    (use the `code-review` skill on that range when it is available). Look in particular for:
    - main process (`app/`): anything that blocks the event loop, unhandled promise rejections, timers not cleared in `Engine.stop()`
    - texts built at module load in `app/` (they don't follow a language change: translate where used)
@@ -27,10 +35,10 @@ Run these in order. Stop at the first failure, fix it, and start again from step
      (or in what you tell the user) asks to change a printer setting (Developer Mode, LAN Only, LAN Liveview…).
    Fix real problems; mention judgment calls to the user instead of changing them silently.
 
-3. **Push**: `git push origin main`. The `.githooks/pre-push` hook runs `npm run check` again
+4. **Push**: `git push origin main`. The `.githooks/pre-push` hook runs `npm run check` again
    (one-time setup per clone: `git config core.hooksPath .githooks`).
 
-4. **Release** (only when the user asked for a version):
+5. **Release** (only when the user asked for a version):
    - `npm version <x.y.z> --no-git-tag-version`, commit as `<x.y.z>`, `git tag v<x.y.z>`, `git push origin main v<x.y.z>`.
    - The tag starts `.github/workflows/build.yml`: mac arm64 + x64 and Windows builds, then the GitHub Release.
    - Tell the user the run is at https://github.com/gilsheps/Printlog/actions.

@@ -1,0 +1,48 @@
+# UI/UX tests (Playwright)
+
+Layout and usability checks for PrintLog's renderer, run in Chromium against the **phone build**
+(`mobile/build.mjs` + `mobile/src/native-mobile.js`) talking to the fake Bambu Cloud
+(`mobile/test/mock-bambu.js`). No real account, no device, no Electron.
+
+## Run
+
+```sh
+npm run test:ui                                   # everything
+npm run test:ui -- --project 'phone-360-he-*'     # one viewport / language
+npm run test:ui -- dialogs                        # one spec file
+```
+
+`global-setup.js` builds the page into `test/ui/.out/index.html` (with
+`PRINTLOG_BAMBU_TEST_BASE` pointing at the local server, never into `mobile/www`), writes a small 3MF,
+starts the mock and a same-origin proxy on ports 18791/18792 (`PRINTLOG_UI_PORT` to move them) and
+stops both at the end. Screenshots of every view land in `test/ui/shots/<project>/` for a human look;
+they are not baselines. Failure traces: `test/ui/.out/results/`.
+
+## Projects
+
+Viewports phone 360x780, 412x915, landscape 915x412, tablet 768x1024, desktop 1360x860; each in
+Hebrew (RTL) and English; dark theme on the 360 phone and the desktop. Phones and the tablet use
+touch emulation.
+
+## What is checked
+
+| File | Checks |
+| --- | --- |
+| `layout.spec.js` | no horizontal scroll, nothing off-screen, no cut text on successful prints, history, stats, drawer; theme + direction applied |
+| `header.spec.js` | search, printer pill, settings visible and not squeezed; refresh/theme hidden; tap targets >= 32x32; button names |
+| `dialogs.spec.js` | settings: fits, close X visible after scrolling, printer rows keep Remove / Printer screen, auto-models label; printer screen fits, tabs inside |
+| `model.spec.js` | 3D view: `#dims` on screen and not over the close/prev/next buttons; details panel fits |
+| `phone.spec.js` | toasts inside and centred, pull-to-refresh, no folder message at start (phones only) |
+| `signin.spec.js` | sign-in screen layout; full e-mail code sign-in (360 phone, he + en) |
+| `sweep-selftest.spec.js` | the layout checker still reports injected overflow |
+
+Every test also fails on any `pageerror` or `console.error` (fixture `errors` in `support/fixtures.js`).
+
+## Adding a check
+
+1. Use the `app` fixture from `support/fixtures.js`: a signed-in page with the mock's 46 prints, in the
+   project's language and theme. Helpers: `goView`, `openDrawer`, `runSweep(page, { root, scrollX, ignore })`,
+   `rect`, `inside`, `overlap`, `unnamedButtons`, `shot`.
+2. Wait on selectors (`expect(...).toBeVisible()`), not timeouts.
+3. Limit to some projects with `test.skip(({ device }) => device !== 'phone')` or by `testInfo.project.name`.
+4. When an element may legitimately scroll sideways, pass it in `scrollX` instead of loosening the sweep.

@@ -6,6 +6,7 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { FileTransfer } from '@capacitor/file-transfer';
+import { Network } from '@capacitor/network';
 import cloudLib from '../../app/bambu-cloud.js';
 import i18n from '../../app/i18n.js';
 import liveMobile from './live-mobile.js';
@@ -341,7 +342,14 @@ let nameLock = Promise.resolve();
 // (nothing runs in the background; a phone on mobile data downloads only what is opened)
 const queue = [];
 let queueBusy = false, cfPauses = 0;
-const onWifi = () => { const n = navigator.connection; return !n || !n.type || n.type === 'wifi' || n.type === 'ethernet' || n.type === 'unknown'; };
+// the app asks Android (@capacitor/network): the WebView's navigator.connection.type is always "unknown" there.
+// Until the first answer, and in a desktop browser without the API, it counts as Wi-Fi only outside the app.
+let netType = '';
+const onWifi = () => {
+  if (IS_NATIVE) return netType === 'wifi';
+  const t = navigator.connection && navigator.connection.type;
+  return !t || t === 'wifi' || t === 'ethernet' || t === 'unknown';
+};
 // Android 7-10 download in memory: there only what is opened, not a whole queue
 const canQueue = () => (STREAM || !IS_NATIVE) && !document.hidden && onWifi() && cfg().options.autoModels !== false && cfg().cloud && cfg().cloud.token && out;
 async function runQueue() {
@@ -370,7 +378,11 @@ async function runQueue() {
   } finally { queueBusy = false; }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && queue.length) runQueue(); });
-if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', () => { if (queue.length) runQueue(); });
+if (IS_NATIVE) {
+  const setNet = (st) => { netType = (st && st.connectionType) || ''; if (queue.length) runQueue(); };
+  Network.getStatus().then(setNet).catch(() => {});
+  Network.addListener('networkStatusChange', setNet).catch(() => {});
+} else if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', () => { if (queue.length) runQueue(); });
 // the file goes straight from Bambu's storage to the phone's disk, with progress on the card
 const modelListeners = [];
 const emitModel = (ev) => { for (const cb of modelListeners) { try { cb(ev); } catch { } } };
