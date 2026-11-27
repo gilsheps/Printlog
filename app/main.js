@@ -469,7 +469,7 @@ function setAppMenu() {
 
 app.whenReady().then(() => {
   const c0 = cfg();
-  if (!c0.options.lang) { c0.options.lang = HAD_CFG || /^he\b/i.test(app.getLocale()) ? 'he' : 'en'; saveCfg(c0); }
+  if (!c0.options.lang) { c0.options.lang = HAD_CFG || /^(he|iw)\b/i.test(app.getLocale()) ? 'he' : 'en'; saveCfg(c0); }
   setLang(c0.options.lang);
   setAppMenu();
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'PrintLog', applicationVersion: app.getVersion() });

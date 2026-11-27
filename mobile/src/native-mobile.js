@@ -181,7 +181,7 @@ function loadCfg() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch { }
   c.options = { notify: false, intervalMin: 10, ...(c.options || {}) };
-  if (!c.options.lang) c.options.lang = /^he\b/i.test(navigator.language || '') ? 'he' : 'en';
+  if (!c.options.lang) c.options.lang = /^(he|iw)\b/i.test(navigator.language || '') ? 'he' : 'en';
   c.mode = c.mode === 'cloud' ? 'cloud' : 'off'; // phase 1: cloud or nothing
   c.printers = c.printers || [];
   return c;
