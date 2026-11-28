@@ -10,6 +10,7 @@ import { Network } from '@capacitor/network';
 import cloudLib from '../../app/bambu-cloud.js';
 import i18n from '../../app/i18n.js';
 import liveMobile from './live-mobile.js';
+import { DEMO_BASE, DEMO_TOKEN, DEMO_EMAIL, isDemoKey, demoFetch, DemoSocket } from './demo.js';
 
 const { BambuCloud, taskToEntry, addPrint, foldLive, nowIso, parseT, AuthExpired, OUT_NAME } = cloudLib;
 const { _t } = i18n;
@@ -23,6 +24,7 @@ const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const jsonOr = (b) => { if (typeof b !== 'string') return b; try { return JSON.parse(b); } catch { return b; } };
 // a fetch() look-alike over CapacitorHttp: enough of Response for BambuCloud and the downloads below
 async function nativeFetch(url, o = {}) {
+  if (String(url).startsWith(DEMO_BASE)) return demoFetch(url); // demo mode: made-up data, no network
   if (!IS_NATIVE) return fetch(url, o); // in a desktop browser (development / tests)
   const binary = o.binary;
   const r = await CapacitorHttp.request({
@@ -44,7 +46,8 @@ async function nativeFetch(url, o = {}) {
     arrayBuffer: async () => (typeof raw === 'string' ? toBytes(raw).buffer : new ArrayBuffer(0)),
   };
 }
-const cloudFor = (c) => new BambuCloud(c.cloud ? c.cloud.region : 'global', c.cloud ? c.cloud.token || '' : '', { fetch: (u, o = {}) => nativeFetch(u, { ...o, signal: undefined }), testBase: TEST_BASE });
+const isDemo = (c) => !!(c && c.cloud && c.cloud.demo);
+const cloudFor = (c) => new BambuCloud(c.cloud ? c.cloud.region : 'global', c.cloud ? c.cloud.token || '' : '', { fetch: (u, o = {}) => nativeFetch(u, { ...o, signal: undefined }), testBase: isDemo(c) ? DEMO_BASE : TEST_BASE });
 
 /* ---------------- files: a small file system in IndexedDB (the library's .shelf data, covers, models) */
 // paths are the desktop's relative paths; '@models/…' lives in .shelf/models like on the desktop
@@ -329,7 +332,7 @@ async function doFetchModel(key) {
   let url, name, bytes, part, size;
   try {
     ({ url, name } = await cloudFor(c).modelUrl(e, () => {}));
-    if (STREAM) ({ part, size } = await downloadToFile(key, url));
+    if (STREAM && !url.startsWith(DEMO_BASE)) ({ part, size } = await downloadToFile(key, url));
     else {
       const r = await nativeFetch(url, { binary: true, timeout: 10 * 60000 });
       if (!r.ok) throw new Error(_t`ההורדה נכשלה (HTTP ${r.status})`);
@@ -377,7 +380,7 @@ const onWifi = () => {
   return !t || t === 'wifi' || t === 'ethernet' || t === 'unknown';
 };
 // Android 7-10 download in memory: there only what is opened, not a whole queue
-const canQueue = () => (STREAM || !IS_NATIVE) && !document.hidden && onWifi() && cfg().options.autoModels !== false && cfg().cloud && cfg().cloud.token && out;
+const canQueue = () => (STREAM || !IS_NATIVE) && !document.hidden && (onWifi() || isDemo(cfg())) && cfg().options.autoModels !== false && cfg().cloud && cfg().cloud.token && out;
 async function runQueue() {
   if (queueBusy) return;
   queueBusy = true;
@@ -390,7 +393,7 @@ async function runQueue() {
         if (!inflight.has(key)) inflight.set(key, doFetchModel(key).finally(() => inflight.delete(key)));
         const r = await inflight.get(key);
         cfPauses = 0;
-        if (!r.reused) await new Promise((res) => setTimeout(res, 1200)); // be gentle with Bambu's servers
+        if (!r.reused && !isDemo(cfg())) await new Promise((res) => setTimeout(res, 1200)); // be gentle with Bambu's servers
       } catch (err) {
         // Cloudflare throttle: wait it out a few times, then stop until the next refresh asks again
         if (err && err.cf) {
@@ -443,19 +446,37 @@ const devicesToPrinters = (c, list) => {
   for (const d of list) byS[d.dev_id] = { ...(byS[d.dev_id] || {}), serial: d.dev_id, name: d.name || d.dev_id, model: d.dev_product_name || d.dev_model_name || '' };
   return Object.values(byS);
 };
-async function finishLogin(cloud, email, token) {
+async function finishLogin(cloud, email, token, demo = false) {
   cloud.token = token;
   const c = cfg();
-  c.cloud = { email, region: cloud.region, token, user: await cloud.userId(), saved: nowIso() };
+  const wasDemo = isDemo(c);
+  if (wasDemo && !demo) c.printers = []; // a real account after the demo: nothing of the demo stays
+  c.cloud = { email, region: cloud.region, token, user: await cloud.userId(), saved: nowIso(), ...(demo ? { demo: true } : {}) };
   c.printers = devicesToPrinters(c, await cloud.devices());
   c.mode = 'cloud';
   pending = null;
   await saveCfg(c);
   if (!out) await openOut();
+  if (wasDemo && !demo) await dropDemo();
   out.helper.mode = 'cloud';
   loopHistory();
   ensureLive();
   return { ok: true };
+}
+// the demo's prints, covers and printers leave with it
+async function dropDemo() {
+  if (!out) return;
+  for (const p of out.prints.filter((x) => isDemoKey(x.key))) if (p.coverFile) await vfs.remove('.shelf/' + p.coverFile).catch(() => {});
+  out.prints = out.prints.filter((x) => !isDemoKey(x.key));
+  out.printers = {};
+  await writeOut();
+}
+// look around with made-up data: no Bambu account, nothing leaves the phone
+async function loginDemo() {
+  try {
+    const r = await finishLogin(cloudFor({ cloud: { region: 'global', demo: true } }), DEMO_EMAIL, DEMO_TOKEN, true);
+    return { ...r, demo: true };
+  } catch (e) { return { error: e.message }; }
 }
 async function login({ email, password, region, codeOnly }) {
   const cloud = cloudFor({ cloud: { region: region || 'global' } });
@@ -486,23 +507,25 @@ const publicState = () => {
   const c = cfg();
   return {
     version: VERSION, platform: 'android', lang: c.options.lang, library: 'PrintLog', libraryInternal: true, mode: c.mode, archiveDir: '',
-    cloud: c.cloud ? { email: c.cloud.email, region: c.cloud.region, loggedIn: !!c.cloud.token } : null,
+    cloud: c.cloud ? { email: c.cloud.email, region: c.cloud.region, loggedIn: !!c.cloud.token, ...(c.cloud.demo ? { demo: true } : {}) } : null,
     printers: c.printers.map((p) => ({ serial: p.serial, name: p.name, model: p.model, ip: '', access_code: '' })),
     options: { ...c.options },
   };
 };
 const LIB = { path: 'PrintLog', name: 'Bambu Cloud', internal: true };
 /* ---------------- live status + printer screen: Bambu Cloud MQTT over WebSocket, only while the app is open */
-let live = null, liveKey = '';
+let live = null, liveKey = '', liveDemo = false;
 function ensureLive() {
   const c = cfg();
   if (!out || c.mode !== 'cloud' || !c.cloud || !c.cloud.token || !c.cloud.user || document.hidden) return;
   // a settings save (language, interval…) keeps the running connection
   const key = [c.cloud.region, c.cloud.user, c.cloud.token, (c.printers || []).map((p) => p.serial + ':' + p.name).join(',')].join('|');
   if (live && liveKey === key) return;
-  liveKey = key;
+  const demo = isDemo(c);
+  if (live && liveDemo !== demo) { live.stop(); live = null; } // the demo has its own (made-up) broker
+  liveKey = key; liveDemo = demo;
   out.helper.started = nowIso(); // the pill says "connecting" for the first moments
-  if (live) live.restart(c, out); else live = liveMobile.startLive({ cfg: c, out, onWrite: () => writeOut(), testBase: TEST_BASE });
+  if (live) live.restart(c, out); else live = liveMobile.startLive({ cfg: c, out, onWrite: () => writeOut(), testBase: demo ? '' : TEST_BASE, ...(demo ? { WebSocket: DemoSocket } : {}) });
 }
 // closed (app in the background, sync off, signed out): the printers no longer show a stale "printing 42%"
 async function stopLive(forget) {
@@ -642,15 +665,17 @@ window.shelfNative = {
       return publicState();
     },
     login: async (a) => { await started; return login(a); },
+    demo: async () => { await started; return loginDemo(); },
     verify: (a) => verify(a),
     logout: async () => {
       const c = cfg();
-      if (c.cloud) delete c.cloud.token;
+      const demo = isDemo(c);
+      if (demo) { delete c.cloud; c.printers = []; } else if (c.cloud) delete c.cloud.token;
       await secret.set('');
       await saveCfg(c);
       clearTimeout(timer);
       await stopLive(true);
-      if (out) { out.printers = {}; await writeOut(); }
+      if (demo) await dropDemo(); else if (out) { out.printers = {}; await writeOut(); }
       return publicState();
     },
     syncNow: async () => { await started; return loopHistory(); },

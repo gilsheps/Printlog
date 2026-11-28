@@ -280,6 +280,7 @@ function welcomeApp(root) {
       <p>מתחברים פעם אחת לחשבון Bambu, וכל היסטוריית ההדפסות מופיעה כאן: בתלת-ממד, עם תגיות, הערות והתראות בזמן אמת.</p>
       <div class="w2-form">${form(step)}<div class="w2-err" id="werr"></div></div>
       <div class="w2-note">הסיסמה לא נשמרת. ההתחברות נעשית ישירות מול Bambu.</div>
+      ${native.sync.demo ? _t`<button class="w2-link w2-demo" data-wdemo>אין חשבון Bambu? הצצה עם נתוני הדגמה</button>` : ''}
       <div class="w2-or"><span>או</span></div>
       <button class="btn w2-alt" id="pick">${I.folder}יש לי תיקיית מודלים (STL / 3MF)</button>
       <div class="w2-foot">${[['he', 'עברית'], ['en', 'English']].map(([k, l]) => `<button class="w2-lang ${getLang() === k ? 'on' : ''}" data-wlang="${k}">${l}</button>`).join('')}</div>
@@ -294,15 +295,15 @@ function welcomeApp(root) {
   const busy = (b, on, label) => { if (!b) return; b.disabled = on; if (label) b.innerHTML = label; };
   // signed in: show everything from the cloud, no folder needed (a folder can be chosen later in Settings)
   const leave = () => { root.onclick = null; root.onkeydown = null; };
-  const done = async () => {
+  const done = async (demo) => {
     leave();
     const info = await native.useCloud();
     S.internalLib = true;
     await openLibrary(new NativeDirHandle('', info.name));
-    toast(_t('מחובר ל-Bambu. מייבא את היסטוריית ההדפסות…'));
+    toast(demo ? _t('מצב הדגמה: נתונים לדוגמה, בלי חשבון Bambu. יוצאים ממנו בהגדרות.') : _t('מחובר ל-Bambu. מייבא את היסטוריית ההדפסות…'));
   };
   const handle = async (r) => {
-    if (r && r.ok) return done();
+    if (r && r.ok) return done(r.demo);
     if (r && r.need) { step = r.need; draw(); if (r.need === 'code') toast(_t('שלחנו קוד למייל שלך')); return; }
     err((r && r.error) || _t('ההתחברות נכשלה'));
   };
@@ -312,6 +313,8 @@ function welcomeApp(root) {
     const lg = t.closest('[data-wlang]');
     if (lg) { if (lg.dataset.wlang !== getLang()) { await native.sync.setConfig({ options: { lang: lg.dataset.wlang } }); location.reload(); } return; }
     if (t.closest('[data-wback]')) { step = 'login'; draw(); return; }
+    const dm = t.closest('[data-wdemo]');
+    if (dm) { err(''); busy(dm, true); const r = await native.sync.demo(); if ($('#welcome')) busy(dm, false); return handle(r); }
     const b = t.closest('[data-wlogin],[data-wcode],[data-wverify]');
     if (!b) return;
     err('');
@@ -742,7 +745,7 @@ async function nativeSettings() {
     <div class="hint">${{ cloud: _t('מייבא את כל היסטוריית ההדפסות מחשבון Bambu, ומתעדכן בזמן אמת דרך הענן. מומלץ.'), lan: _t('מתחבר ישירות למדפסת ברשת הביתית, בלי חשבון. רושם הדפסות כל עוד האפליקציה פועלת.'), both: _t('היסטוריה מהענן, ובנוסף חיבור ישיר למדפסת ברשת הביתית.'), off: _t('בלי חיבור. אפשר לרשום הדפסות ידנית.') }[st.mode]}</div>
 
     ${usesCloud ? _t`<div class="section-title">חשבון Bambu</div>
-      ${st.cloud && st.cloud.loggedIn ? _t`<div class="acct"><span>מחובר בתור <b class="ltr">${esc(st.cloud.email)}</b></span><button class="btn small" data-syncnow>${I.refresh}סנכרן עכשיו</button><button class="btn small ghost danger" data-logout>התנתק</button></div>`
+      ${st.cloud && st.cloud.loggedIn ? _t`<div class="acct"><span>${st.cloud.demo ? _t('מצב הדגמה (נתונים לדוגמה)') : _t`מחובר בתור <b class="ltr">${esc(st.cloud.email)}</b>`}</span><button class="btn small" data-syncnow>${I.refresh}סנכרן עכשיו</button><button class="btn small ghost danger" data-logout>התנתק</button></div>`
       : login.step === 'form' ? _t`<div class="form-grid">
           <div class="full"><label>מייל (או טלפון)</label><input class="inp ltr" id="lemail" value="${esc((st.cloud && st.cloud.email) || '')}" autocomplete="username"></div>
           <div class="full"><label>סיסמה (לא נשמרת)</label><input class="inp ltr" id="lpass" type="password" autocomplete="current-password"></div>

@@ -19,8 +19,8 @@ nothing runs in the background and there are no notifications.
 
 - An Android phone or tablet, Android 7.0 or newer.
 - A Google account (the one you use for the Play Store).
-- A Bambu Lab account. If you don't own a Bambu printer, you can still sign up for a free account
-  and look around. The history will just be empty.
+- A Bambu Lab account. If you don't have one, tap **"No Bambu account? Look around with demo data"**
+  on the sign-in screen to try the app with sample prints.
 
 ## Joining (about 5 minutes)
 

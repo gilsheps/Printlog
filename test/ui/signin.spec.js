@@ -28,3 +28,23 @@ test('sign in with an e-mail code, then the history appears', async ({ page }, t
   await waitReady(page);
   await expect(page.locator('#welcome')).toHaveCount(0);
 });
+
+test('demo mode: sample prints with no account and no request to a server', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('phone-360') || testInfo.project.name.endsWith('dark'), 'the flow once per language');
+  const sent = [];
+  page.on('request', (r) => { const u = r.url(); if (/demo\.printlog\.invalid|\/v1\/|\/mqtt/.test(u)) sent.push(u); });
+  await page.goto(BASE + '/');
+  await expect(page.locator('[data-wdemo]')).toBeVisible();
+  await page.locator('[data-wdemo]').click();
+  await waitReady(page);
+  await expect(page.locator('#welcome')).toHaveCount(0);
+  // the made-up live status arrives too (the first printer is printing)
+  await expect(page.locator('#ppill')).toContainText('%', { timeout: 15000 });
+  await shot(page, testInfo, 'demo');
+  expect(await runSweep(page), 'layout problems in demo mode').toEqual([]);
+  expect(sent, 'demo mode must not talk to any server').toEqual([]);
+  // the state says it is a demo, and leaving it removes the sample prints
+  expect(await page.evaluate(() => window.shelfNative.sync.getState().then((s) => s.cloud && s.cloud.demo))).toBe(true);
+  await page.evaluate(() => window.shelfNative.sync.logout());
+  await expect(page.locator('.nav-item[data-val="history"] .count')).toHaveText('0', { timeout: 15000 });
+});

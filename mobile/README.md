@@ -43,6 +43,11 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
   permission**: the picker and the share grant give access to each file. A file that starts the app is kept by the
   plugin until the UI's listener is there, and handed over exactly once. In a desktop browser (development / tests)
   the picker is a hidden `<input type=file id=devicefiles-input>` and the files go to IndexedDB.
+- **Demo mode**: "No Bambu account? Look around with demo data" on the sign-in screen (`src/demo.js`). Made-up printers,
+  46 prints with covers and small 3D models, and a live status, served inside the app: `nativeFetch` answers every
+  `https://demo.printlog.invalid` address itself and the live status gets a WebSocket look-alike, so nothing reaches a
+  server. It is there for people without a printer and for app-store review (Bambu's sign-in always e-mails a code, which
+  a reviewer can't receive). Signing out in Settings, or signing in to a real account, removes the demo's prints.
 - **Live status**: `src/live-mobile.js`, MQTT 3.1.1 over `wss://us.mqtt.bambulab.com:8084/mqtt` (`cn.` for China),
   user `u_<uid>` + the token, with `LiveWatcher` from `app/live.js` (shared with the desktop engine). It runs only
   while the app is in front and stops in the background. The mock (`test/mock-bambu.js`) also serves it at `/mqtt`.
