@@ -234,6 +234,15 @@ async function runLan(cred) {
     await check('desktop UI: header controls are visible (not hidden by phone code)', async () => {
       await mustBeVisible(win, ['#rescan', '#theme', '#settings', '#ppill', '.folder-chip', 'header.top label:has(#addfiles)', '#q']);
     });
+    await check('desktop UI: no phone-only "Add files from the device"; local source reads "on this computer"', async () => {
+      assert(!(await win.evaluate(() => !!(window.shelfNative && window.shelfNative.deviceFiles))), 'shelfNative.deviceFiles exists on the desktop');
+      assert((await win.locator('[data-devfiles], #devicefiles-input').count()) === 0, 'phone-only device files button / input on the desktop');
+      const local = win.locator('#side [data-nav="src"][data-val="local"] .lbl');
+      if (!(await local.count())) return 'no local source row';
+      const t = (await local.first().textContent()).trim();
+      assert(!/במכשיר|On this device/i.test(t), 'desktop local source shows the phone label: ' + t);
+      return t;
+    });
     await check('desktop UI: theme toggle button flips data-theme', async () => {
       const a = await win.evaluate(() => document.documentElement.dataset.theme || '');
       await win.click('#theme');
@@ -446,6 +455,9 @@ async function runCloud() {
       await win.waitForFunction(() => !window.__shelf.S.refreshing, null, { timeout: 20000 });
       const after = (mockOut.match(/my\/tasks/g) || []).length;
       assert(after > before, 'no request to /my/tasks after refresh');
+    });
+    await check('cloud: no phone-only "Add files from the device" on the desktop', async () => {
+      assert((await win.locator('[data-devfiles], #devicefiles-input').count()) === 0, 'phone-only device files button / input on the desktop');
     });
     await check('run 2 (cloud): no pageerror in the renderer', async () => { assert(!h.pageErrors.length, h.pageErrors.join(' | ')); });
     await check('run 2 (cloud): no uncaught exception in the main process', async () => { const m = await h.mainExceptions(); assert(!m.length, m.join('\n')); });

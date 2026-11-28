@@ -195,7 +195,7 @@ async function boot() {
       return openLibrary(new NativeDirHandle('', info.name));
     }
   }
-  if (native) return welcomeApp(root);
+  if (native) { S.welcome = true; devWelcomeNote(); return welcomeApp(root); }
   const supported = !!native || 'showDirectoryPicker' in window;
   const saved = !native && supported ? await kvGet('root') : null;
   root.innerHTML = _t`
@@ -349,7 +349,8 @@ async function openLibrary(dir) {
     lib.models = new NativeDirHandle('@models', 'Bambu');
     try { S.gdrive = await native.gdrive.status(); } catch { S.gdrive = null; }
   }
-  try { await lib.init(); } catch (e) { toast(_t('שגיאה בפתיחת הספרייה: ') + e.message, true); return; }
+  try { await lib.init(); } catch (e) { toast(_t('שגיאה בפתיחת הספרייה: ') + e.message, true); libReady(); return; }
+  S.libOk = true; S.welcome = false;
   lib.on((t, e) => { if (t === 'save-error') toast(_t('השמירה נכשלה: ') + (e && e.message), true); });
   // before the first import: these options change what it does
   let opts = {};
@@ -366,6 +367,7 @@ async function openLibrary(dir) {
     const sn = Object.keys((S.sync && S.sync.printers) || {})[0];
     if (sn) printerScreen(sn);
   }
+  libReady();
   if (S.bound) return;
   S.bound = true;
   window.addEventListener('focus', () => { if (Date.now() - S.lastScan > 8000) rescan(false); });
@@ -380,7 +382,7 @@ async function openLibrary(dir) {
   }
 }
 
-async function rescan(first) {
+async function rescan(first, quiet) {
   if (S.scanning) return;
   S.scanning = true;
   setProgress(_t('סורק את התיקייה…'), null);
@@ -389,7 +391,7 @@ async function rescan(first) {
     S.lastScan = Date.now();
     autoNames();
     renderAll();
-    if (!first && (r.added || r.moved)) toast(`${r.added ? (r.added === 1 ? _t('מודל חדש אחד') : r.added + _t(' מודלים חדשים')) : ''}${r.added && r.moved ? ' · ' : ''}${r.moved ? r.moved + _t(' קבצים שהוזזו זוהו') : ''}`);
+    if (!first && !quiet && (r.added || r.moved)) toast(`${r.added ? (r.added === 1 ? _t('מודל חדש אחד') : r.added + _t(' מודלים חדשים')) : ''}${r.added && r.moved ? ' · ' : ''}${r.moved ? r.moved + _t(' קבצים שהוזזו זוהו') : ''}`);
     // a cloud library (the phone, cloud view) has no folder to be empty
     if (first && r.total === 0 && !S.internalLib && !MOBILE) toast(_t('לא נמצאו קבצי STL או 3MF בתיקייה הזו'));
   } catch (e) {
@@ -1177,6 +1179,7 @@ function renderShell() {
   if (!document.__settingsKey) { document.__settingsKey = 1; document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === ',' && !(native && navigator.platform.startsWith('Mac'))) { e.preventDefault(); printerDialog(); } }); }
   $('#side').addEventListener('click', (e) => {
     if (e.target.closest('[data-printer]')) { printerDialog(); return; }
+    if (e.target.closest('[data-devfiles]')) { pickDeviceFiles(); return; }
     const ps = e.target.closest('[data-pscreen]');
     if (ps) { printerScreen(ps.dataset.pscreen); return; }
     const b = e.target.closest('[data-nav]');
@@ -1238,6 +1241,57 @@ async function importFiles(files) {
   await rescan(false);
 }
 
+/* ---- files from the phone (MOBILE && native.deviceFiles): picked in the app, or opened / shared from another app */
+let libReady;
+const libReadyP = new Promise((r) => (libReady = r)); // resolved after the library's first scan
+async function rescanWhenIdle() {
+  while (S.scanning) await new Promise((r) => setTimeout(r, 150));
+  await rescan(false, true);
+}
+async function pickDeviceFiles() {
+  let r;
+  setProgress(_t('מעתיק קבצים…'), null); // copying big files can take a while
+  try { r = await native.deviceFiles.pick(); } catch (e) { setProgress(null); toast(_t('ההוספה נכשלה: ') + ((e && e.message) || e), true); return; }
+  await addDeviceFiles(r, false);
+}
+async function addDeviceFiles(r, opened) {
+  const files = (r && r.files) || [], skipped = (r && r.skipped) || [], failed = (r && r.failed) || [];
+  if (!S.libOk) { setProgress(null); toast(_t('הקובץ יפתח אחרי שתסיים את ההגדרה'), true); return; } // the library could not be opened
+  const name = (x) => (x && typeof x === 'object' ? x.name || x.path || '' : String(x || ''));
+  if (failed.length) toast(failed.length === 1 ? _t`לא הצלחנו לקרוא את הקובץ ${name(failed[0])}` : _t`לא הצלחנו לקרוא ${failed.length} קבצים`, true);
+  if (skipped.length && !files.length) { setProgress(null); toast(opened ? _t('אפשר לפתוח רק קבצי STL או 3MF') : _t('אפשר להוסיף רק קבצי STL או 3MF'), true); return; }
+  if (skipped.length) toast(skipped.length === 1 ? _t('קובץ אחד דולג: אפשר להוסיף רק STL או 3MF') : _t`${skipped.length} קבצים דולגו: אפשר להוסיף רק STL או 3MF`, true);
+  if (!files.length) { setProgress(null); return; } // the picker was cancelled (or every file failed)
+  setProgress(_t('מעתיק קבצים…'), null);
+  await rescanWhenIdle(); // clears the progress when the scan ends
+  const fresh = files.filter((f) => !f.existed).length;
+  if (fresh) toast(fresh === 1 ? _t('קובץ אחד נוסף') : _t`${fresh} קבצים נוספו`);
+  else if (files.length > 1) toast(_t('הקבצים כבר נמצאים בספרייה'));
+  if (opened || files.length === 1) { S.view = 'all'; S.tag = null; S.folder = null; S.src = null; }
+  renderAll();
+  if (!opened && files.length !== 1) return;
+  const f = files[0];
+  const base = (p) => String(p || '').split('/').pop();
+  const ms = M.list();
+  const m = ms.find((x) => x.versions.some((v) => v.path === f.path)) || ms.find((x) => x.versions.some((v) => base(v.path) === (f.name || base(f.path)) && !dirName(v.path)));
+  if (!m) return;
+  if (S.open) closeModal();
+  S.openPlate = 0; S.tab = 'details';
+  openModal(m.id);
+}
+// opened / shared before the app is set up (welcome screen): say so once; the file waits in the queue and opens after setup
+let devWaiting = 0;
+function devWelcomeNote() { if (devWaiting && S.welcome && !S.libOk) toast(_t('הקובץ יפתח אחרי שתסיים את ההגדרה')); }
+if (MOBILE && native.deviceFiles && native.deviceFiles.onOpen) {
+  // may fire right away (the file that launched the app), before the library is open: queue until its first scan, one at a time
+  let devQ = libReadyP;
+  native.deviceFiles.onOpen((r) => {
+    devWaiting++;
+    devWelcomeNote();
+    devQ = devQ.then(() => { devWaiting--; return addDeviceFiles(r, true); }).catch((e) => { setProgress(null); console.warn('deviceFiles.onOpen', e); });
+  });
+}
+
 function renderAll() { renderSidebar(); renderToolbar(); renderGrid(); renderBulk(); }
 
 function setProgress(label, frac) {
@@ -1277,7 +1331,9 @@ function renderSidebar() {
   const folderList = [...folders.entries()].filter(([d]) => !d.startsWith("@gdrive")).sort((a, b) => a[0].localeCompare(b[0], loc()));
   const fname = (d) => (d === '@models' ? _t('הורדו מ-Bambu') : d === '@archive' ? _t('☁ ארכיון') : d.startsWith('@archive/') ? '☁ ' + d.slice(9) : d || _t('תיקייה ראשית'));
   // the phone has no models folder: the files section shows up only once a model was downloaded from Bambu
-  const showFiles = !MOBILE || fv.some((v) => v[3] > 0);
+  // (with files from the device it is always there, with the button that adds them)
+  const devFiles = MOBILE && !!native.deviceFiles;
+  const showFiles = !MOBILE || devFiles || fv.some((v) => v[3] > 0);
   $('#side').innerHTML = _t`
     <div class="stats">
       <div class="stat"><b>${runs}</b><span>הדפסות</span></div>
@@ -1289,7 +1345,7 @@ function renderSidebar() {
     <button class="nav-item" data-printer style="margin-top:2px">${I.gear}<span class="lbl">הגדרות וחיבור למדפסת</span><span class="count">${S.sync ? '<span class="pdot ' + (helperState().kind === 'ok' ? 'run' : 'off') + '"></span>' : ''}</span></button>
     <h4>${!showFiles ? '' : S.internalLib ? _t('קבצים') : _t('תיקייה')}</h4>
     ${showFiles ? fv.map(nav).join('') : ''}
-    ${showFiles ? srcNav(models) : ''}
+    ${(showFiles ? srcNav(models) : '') + (devFiles ? _t`<button class="nav-item" data-devfiles>${I.plus}<span class="lbl">הוסף קבצים מהמכשיר</span><span class="count"></span></button>` : '')}
     ${!S.internalLib && folderList.filter(([d]) => !d.startsWith('@')).length > 1 ? folderList.filter(([d]) => !d.startsWith('@')).map(([d, c]) => `<button class="nav-item sub ${S.folder === d ? 'active' : ''}" data-nav="folder" data-val="${esc(d)}">${I.folder}<span class="lbl">${esc(fname(d))}</span><span class="count">${c}</span></button>`).join('') : ''}
     ${mineNav(nav) + (tags.size ? _t`<h4>תגיות</h4>${[...tags.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], loc())).map(([t, c]) => `<button class="nav-item ${S.tag === t ? 'active' : ''}" data-nav="tag" data-val="${esc(t)}"><span class="dot" style="background:hsl(${hueFor(t)} 65% 52%)"></span><span class="lbl">${esc(t)}</span><span class="count">${c}</span></button>`).join('')}` : '')}
   `;
@@ -1377,7 +1433,7 @@ async function playTimelapse(rel) {
 }
 
 // where a model's current file lives: the connected folder, downloaded from Bambu Cloud, or Drive / the archive
-const SRC = { local: [_t('במחשב'), 'folder'], bambu: [_t('מ-Bambu Cloud'), 'bambuDl'], drive: [_t('ב-Drive / ארכיון'), 'driveOk'] };
+const SRC = { local: [MOBILE ? _t('במכשיר') : _t('במחשב'), 'folder'], bambu: [_t('מ-Bambu Cloud'), 'bambuDl'], drive: [_t('ב-Drive / ארכיון'), 'driveOk'] };
 function srcOf(m) {
   const p = M.cur(m).path;
   return p.startsWith('@models/') ? 'bambu' : isArchived(p) ? 'drive' : 'local';
@@ -1385,7 +1441,7 @@ function srcOf(m) {
 function srcNav(models) {
   const n = { local: 0, bambu: 0, drive: 0 };
   for (const m of models) n[srcOf(m)]++;
-  if (S.internalLib) n.local = 0; // no folder connected: nothing "on this computer" to show
+  if (S.internalLib && !(MOBILE && native.deviceFiles)) n.local = 0; // no folder connected: nothing "on this computer" to show (the phone's own files are)
   const keys = Object.keys(n).filter((k) => n[k]);
   if (!keys.length) return '';
   return keys.map((k) => `<button class="nav-item sub ${S.src === k ? 'active' : ''}" data-nav="src" data-val="${k}">${I[SRC[k][1]]}<span class="lbl">${SRC[k][0]}</span><span class="count">${n[k]}</span></button>`).join('');
@@ -1537,6 +1593,20 @@ function renderItems(kind) {
   for (const it of list) if (it.model && !it.cover) { const p = M.cur(it.model).path; if (M.rec(p).thumb) refreshThumb(p); }
 }
 
+// MakerWorld design of a cloud print: the newest run that carries one (designId is '0' / 0 when none)
+function mwDesignId(entries) {
+  for (const e of entries) { const id = e ? String(e.designId || '').trim() : ''; if (/^\d+$/.test(id) && id !== '0') return id; }
+  return '';
+}
+const mwBtn = (id, style = '', cls = 'btn small') => (id && native && native.openUrl ? `<button class="${cls}" data-mwurl="https://makerworld.com/en/models/${id}"${style ? ` style="${style}"` : ''}>${I.ext}${_t('פתח ב-MakerWorld')}</button>` : '');
+// cloud entries attached to a model, newest first
+function modelEntries(m) {
+  const keys = new Set(m.prints.map((p) => p.key).filter(Boolean));
+  const imp = lib.data.imported || {};
+  return ((S.sync && S.sync.prints) || []).filter((e) => e && e.key && (imp[e.key] === m.id || keys.has(e.key) || (e.aliasKeys || []).some((k) => keys.has(k))))
+    .sort((a, b) => (Date.parse(b.start || '') || 0) - (Date.parse(a.start || '') || 0));
+}
+
 function openItem(key) {
   const it = S.items && S.items.get(key);
   if (!it) return;
@@ -1554,6 +1624,7 @@ async function itemDialog(it) {
   const cloudEnt = dk ? it.runs.map((r) => r.entry).find((e) => e && e.key === dk) || null : null;
   const fil = (r) => (r.filaments || []).map((f) => `<span class="fil">${f.color ? `<span class="swatch" style="background:${esc(f.color)}"></span>` : ''}<span>${esc(f.type || '')}</span>${f.grams ? `<span class="ltr" style="color:var(--ink3)">${f.grams}g</span>` : ''}</span>`).join('');
   const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  const mw = mwBtn(mwDesignId(it.runs.map((r) => r.entry)));
   d.innerHTML = _t`<div class="box wide item-box">
     <div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1">${brk(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
     ${it.design ? `<div class="hint" style="margin:2px 0 8px">${esc(it.design)}</div>` : ''}
@@ -1569,11 +1640,14 @@ async function itemDialog(it) {
         <dt>קובץ</dt><dd><span data-fstat>${cloudEnt ? _t('מוריד…') : _t('אין קובץ מתאים בתיקייה')}</span> <button class="btn small" data-link>שייך לקובץ…</button></dd>
       </dl>
     </div>
+    ${mw ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}</div>` : ''}
     <div class="section-title">כל ההדפסות</div>
     ${it.runs.map((r) => `<div class="print-item"><div class="ph"><span class="pill ${r.result}">${RESULT[r.result] || r.result}</span><span class="when">${when(r.t)}</span>${r.minutes ? `<span style="color:var(--ink3);font-size:12.5px">${fmtDur(r.minutes * 60)}</span>` : ''}</div>${r.title && r.title !== it.name ? `<div class="meta">${esc(r.title)}</div>` : ''}</div>`).join('')}
   </div>`;
   d.addEventListener('click', async (e) => {
     if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
+    const mwu = e.target.closest('[data-mwurl]');
+    if (mwu) { native.openUrl(mwu.dataset.mwurl); return; }
     if (e.target.closest('[data-link]')) {
       const m = await pickModel(it.runs[0].entry || { title: it.name, design: it.design });
       if (!m) return;
@@ -1828,6 +1902,8 @@ function renderGrid() {
   if (!list.length) {
     g.innerHTML = M.list().length
       ? _t`<div class="empty" style="grid-column:1/-1"><b>אין תוצאות</b>נסה חיפוש אחר או נקה את הסינון.</div>`
+      : MOBILE && native.deviceFiles
+      ? _t`<div class="empty" style="grid-column:1/-1"><b>אין עדיין קבצים</b>אפשר להוסיף קבצי STL או 3MF מהמכשיר.<div style="margin-top:12px"><button class="btn primary" data-devfiles>${I.plus}הוסף קבצים מהמכשיר</button></div></div>`
       : _t`<div class="empty" style="grid-column:1/-1"><b>התיקייה ריקה</b>גרור לכאן קבצי STL או 3MF, או שמור אותם לתיקייה ולחץ „רענן”.</div>`;
     return;
   }
@@ -1968,6 +2044,7 @@ function quickLog(m, result, forPlate) {
 }
 
 function onGridClick(e) {
+  if (e.target.closest('[data-devfiles]')) { pickDeviceFiles(); return; }
   if (e.target.closest('.inbox')) { onInboxClick(e); return; }
   if (isMineView() && onMineClick(e)) return;
   const cb = e.target.closest('[data-cloud]');
@@ -2262,7 +2339,7 @@ function printsTab(m) {
   const sym = { ok: '✓', partial: '◐', fail: '✗' };
   return `
     ${plates.length > 1 ? `<div class="plate-sum">${plates.map((p) => _t`<span class="pchip ${pst[p.id] || 'none'}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''} <b>${sym[pst[p.id]] || '–'}</b></span>`).join('')}</div>` : ''}
-    ${S.printForm ? printFormHTML(m) : _t`<button class="btn primary" id="newprint" style="margin-bottom:14px">${I.plus}רשום הדפסה</button>`}
+    ${S.printForm ? printFormHTML(m) : _t`<button class="btn primary" id="newprint" style="margin-bottom:14px">${I.plus}רשום הדפסה</button>` + mwBtn(mwDesignId(modelEntries(m)), 'margin-bottom:14px;margin-inline-start:8px', 'btn')}
     ${list.length ? list.map((p) => _t`
       <div class="print-item">
         <div class="ph"><span class="pill ${p.result}">${RESULT[p.result]}</span><span class="when">${fmtDate(p.date)}</span>${p.plateNo ? _t`<span class="badge accent">פלטה ${esc(p.plateNo)}</span>` : ''}${m.versions.length > 1 && p.versionPath ? `<span class="badge">${verName(p.versionPath)}</span>` : ''}${p.source ? `<span class="badge" title="${esc(p.printer || '')}">${p.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')}</span>` : ''}
@@ -2349,6 +2426,8 @@ function bindInfo(m) {
     const tab = t.closest('[data-tab]');
     if (tab) { S.tab = tab.dataset.tab; S.scrollReset = true; renderInfo(); return; }
     if (t.closest('#mfav')) { m.favorite = !m.favorite; M.touch(m); renderInfo(); return; }
+    const mwu = t.closest('[data-mwurl]');
+    if (mwu) { native.openUrl(mwu.dataset.mwurl); return; }
     if (t.closest('#copypath')) { navigator.clipboard?.writeText(lib.root.name + '/' + S.viewPath).then(() => toast(_t('הנתיב הועתק'))); return; }
     const rm = t.closest('[data-rmtag]');
     if (rm) { m.tags = m.tags.filter((x) => x !== rm.dataset.rmtag); M.touch(m); renderInfo(); return; }

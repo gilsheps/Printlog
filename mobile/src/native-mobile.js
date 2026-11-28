@@ -77,30 +77,43 @@ const tx = async (mode, fn) => {
 const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const under = (p) => (p ? IDBKeyRange.bound(p + '/', p + '/￿') : null);
 // downloaded 3D models are real files in the app's storage (they can be tens of MB: streamed to disk
-// natively and read back through the WebView's file URL, never passed through the JS bridge as base64)
+// natively and read back through the WebView's file URL, never passed through the JS bridge as base64).
+// The user's own STL/3MF files (library paths outside .shelf) live there too, in files/library/.
 const NM = '.shelf/models';
+const NL = 'library';
 const isModels = (p) => IS_NATIVE && (p === NM || p.startsWith(NM + '/'));
+const isLib = (p) => IS_NATIVE && !!p && p !== '.shelf' && !p.startsWith('.shelf/');
 // the native download plugin asks for storage permission below Android 11: those phones use the old in-memory download
 const ANDROID = +((navigator.userAgent.match(/Android (\d+)/) || [])[1] || 0);
 const STREAM = IS_NATIVE && ANDROID >= 11;
 const npath = (p) => 'models' + p.slice(NM.length);
+// native path of a library path, or null when it lives in IndexedDB
+const nat = (p) => (isModels(p) ? npath(p) : isLib(p) ? NL + '/' + p : null);
 const FSD = Directory.Data;
-async function nstat(p) {
-  try { const s = await Filesystem.stat({ path: npath(p), directory: FSD }); return { size: s.size, mtime: s.mtime, dir: s.type === 'directory', uri: s.uri }; } catch { return null; }
+async function nstat(np) {
+  try { const s = await Filesystem.stat({ path: np, directory: FSD }); return { size: s.size, mtime: s.mtime, dir: s.type === 'directory', uri: s.uri }; } catch { return null; }
 }
-async function nlist(p) {
-  try { return (await Filesystem.readdir({ path: npath(p), directory: FSD })).files.filter((f) => !f.name.startsWith('.part-')).map((f) => ({ name: f.name, dir: f.type === 'directory', size: f.size || 0 })); } catch { return []; }
+async function nlist(np) {
+  try { return (await Filesystem.readdir({ path: np, directory: FSD })).files.filter((f) => !f.name.startsWith('.part-')).map((f) => ({ name: f.name, dir: f.type === 'directory', size: f.size || 0 })); } catch { return []; }
 }
 async function nread(uri) {
   const r = await fetch(Capacitor.convertFileSrc(uri));
   if (!r.ok) throw new DOMException('not found', 'NotFoundError');
   return r.arrayBuffer();
 }
+// writes from JS are small (the big files come in natively): base64 in 3 MB pieces
+const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+async function nwrite(np, u) {
+  const C = 3 << 20;
+  await Filesystem.writeFile({ path: np, directory: FSD, data: b64(u.subarray(0, C)), recursive: true });
+  for (let i = C; i < u.length; i += C) await Filesystem.appendFile({ path: np, directory: FSD, data: b64(u.subarray(i, i + C)) });
+}
 let lastMtime = 0;
 const mtimeNow = () => (lastMtime = Math.max(Date.now(), lastMtime + 1)); // readers detect a change by mtime
 const vfs = {
   async list(rel) {
     const p = mapRel(rel);
+    if (isLib(p)) return (await nlist(nat(p))).map((f) => ({ name: f.name, dir: f.dir }));
     const keys = await tx('readonly', (st) => req(p ? st.getAllKeys(under(p)) : st.getAllKeys()));
     const out = new Map();
     for (const k of keys) {
@@ -113,14 +126,16 @@ const vfs = {
     // a directory marker ("dir" entry) is a directory too
     const vals = await tx('readonly', (st) => Promise.all([...out.keys()].filter((n) => !out.get(n)).map((n) => req(st.get(p ? p + '/' + n : n)).then((v) => [n, v]))));
     for (const [n, v] of vals) if (v && v.dir) out.set(n, true);
-    if (isModels(p)) for (const f of await nlist(p)) out.set(f.name, f.dir);
-    if (IS_NATIVE && p === '.shelf' && !out.has('models') && (await nstat(NM))) out.set('models', true);
+    if (isModels(p)) for (const f of await nlist(npath(p))) out.set(f.name, f.dir);
+    if (IS_NATIVE && p === '.shelf' && !out.has('models') && (await nstat('models'))) out.set('models', true);
+    if (IS_NATIVE && !p) for (const f of await nlist(NL)) if (!out.has(f.name)) out.set(f.name, f.dir); // the user's files
     return [...out].map(([name, dir]) => ({ name, dir }));
   },
   async stat(rel) {
     const p = mapRel(rel);
     if (!p) return { size: 0, mtime: 0, dir: true };
-    if (isModels(p)) { const n = await nstat(p); if (n) return { size: n.size, mtime: n.mtime, dir: n.dir }; }
+    const np = nat(p);
+    if (np) { const n = await nstat(np); if (n) return { size: n.size, mtime: n.mtime, dir: n.dir }; if (isLib(p)) return null; }
     const v = await tx('readonly', (st) => req(st.get(p)));
     if (v) return { size: v.dir ? 0 : v.size, mtime: v.mtime, dir: !!v.dir };
     const n = await tx('readonly', (st) => req(st.count(under(p))));
@@ -128,19 +143,23 @@ const vfs = {
   },
   async read(rel) {
     const p = mapRel(rel);
-    if (isModels(p)) { const n = await nstat(p); if (n && !n.dir) return nread(n.uri); }
+    const np = nat(p);
+    if (np) { const n = await nstat(np); if (n && !n.dir) return nread(n.uri); if (isLib(p)) throw new DOMException('not found', 'NotFoundError'); }
     const v = await tx('readonly', (st) => req(st.get(p)));
     if (!v || v.dir) throw new DOMException('not found', 'NotFoundError');
     return v.data.slice(0);
   },
   async write(rel, data) {
+    const p = mapRel(rel);
     const u = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (isLib(p)) return nwrite(nat(p), u);
     const buf = u.slice().buffer;
-    await tx('readwrite', (st) => req(st.put({ data: buf, size: buf.byteLength, mtime: mtimeNow() }, mapRel(rel))));
+    await tx('readwrite', (st) => req(st.put({ data: buf, size: buf.byteLength, mtime: mtimeNow() }, p)));
   },
   async mkdir(rel) {
     const p = mapRel(rel);
     if (!p) return;
+    if (isLib(p)) { if (!(await nstat(nat(p)))) await Filesystem.mkdir({ path: nat(p), directory: FSD, recursive: true }); return; }
     const parts = p.split('/');
     await tx('readwrite', async (st) => {
       for (let i = 1; i <= parts.length; i++) {
@@ -151,12 +170,19 @@ const vfs = {
   },
   async remove(rel) {
     const p = mapRel(rel);
-    // like the desktop: only the app's own data may be deleted
-    if (!(p === '.shelf' || p.startsWith('.shelf/'))) throw new Error('refusing to delete outside .shelf');
+    // like the desktop, only the app's own data (.shelf), plus the STL / 3MF files it copied into its library
+    const shelf = p === '.shelf' || p.startsWith('.shelf/');
+    if (!p || (!shelf && !isLib(p) && !isModelName(p))) throw new Error('refusing to delete outside .shelf');
+    if (isLib(p)) {
+      const n = await nstat(nat(p));
+      if (n) await (n.dir ? Filesystem.rmdir({ path: nat(p), directory: FSD, recursive: true }) : Filesystem.deleteFile({ path: nat(p), directory: FSD }));
+      return;
+    }
     await tx('readwrite', (st) => { st.delete(p); st.delete(under(p)); });
     if (IS_NATIVE && (p === '.shelf' || isModels(p))) {
-      const n = await nstat(p === '.shelf' ? NM : p);
-      if (n) await (n.dir ? Filesystem.rmdir({ path: npath(p === '.shelf' ? NM : p), directory: FSD, recursive: true }) : Filesystem.deleteFile({ path: npath(p), directory: FSD })).catch(() => {});
+      const np = p === '.shelf' ? 'models' : npath(p);
+      const n = await nstat(np);
+      if (n) await (n.dir ? Filesystem.rmdir({ path: np, directory: FSD, recursive: true }) : Filesystem.deleteFile({ path: np, directory: FSD })).catch(() => {});
     }
   },
 };
@@ -488,15 +514,102 @@ async function stopLive(forget) {
 // a download cut off by the app being closed leaves a partial file: removed at the next start
 async function cleanParts() {
   if (!IS_NATIVE) return;
-  try { for (const f of (await Filesystem.readdir({ path: 'models', directory: FSD })).files) if (f.name.startsWith('.part-')) await Filesystem.deleteFile({ path: 'models/' + f.name, directory: FSD }).catch(() => {}); } catch { }
+  for (const d of ['models', NL]) {
+    try { for (const f of (await Filesystem.readdir({ path: d, directory: FSD })).files) if (f.name.startsWith('.part-')) await Filesystem.deleteFile({ path: d + '/' + f.name, directory: FSD }).catch(() => {}); } catch { }
+  }
 }
 async function start() { await tokenReady; cleanParts(); if (cfg().library) { await openOut(); loopHistory(); ensureLive(); } }
 const started = start();
+
+/* ---------------- STL/3MF from the device: the system file picker, and "Open with" / Share from other apps */
+// On the phone the native DeviceFiles plugin copies them into files/library/ (no storage permission: the
+// picker and the share grant give access to each file). In a desktop browser (development / tests) they go
+// to the IndexedDB library root, with the same naming.
+const DeviceFiles = registerPlugin('DeviceFiles');
+const isModelName = (n) => /\.(stl|3mf)$/i.test(n);
+const cleanName = (n) => String(n || '').split(/[\\/]/).pop().replace(/[\x00-\x1f:*?"<>|]+/g, ' ').replace(/^[.\s]+/, '').trim();
+const okName = (n) => isModelName(cleanName(n));
+// at most max UTF-8 bytes, never half a character
+const utf8Cut = (s, max) => { const te = new TextEncoder(); let out = '', n = 0; for (const ch of s) { n += te.encode(ch).length; if (n > max) break; out += ch; } return out; };
+const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+async function importBytes(name, u) {
+  const clean = cleanName(name);
+  const m = clean.match(/(\.gcode\.3mf|\.stl|\.3mf)$/i);
+  const ext = m[0], base = utf8Cut(clean.slice(0, -ext.length).trim(), 200).trim() || 'model';
+  // "name (2).stl" when the name is taken; only a byte-identical file is the same file, kept once
+  let f = base + ext, existed = false;
+  for (let i = 2; ; i++) {
+    const st = await vfs.stat(f);
+    if (!st) { await vfs.write(f, u); break; }
+    if (!st.dir && st.size === u.length && sameBytes(new Uint8Array(await vfs.read(f)), u)) { existed = true; break; }
+    f = `${base} (${i})${ext}`;
+  }
+  return { path: f, name: clean, size: u.length, ...(existed ? { existed: true } : {}) };
+}
+// { name, get: () => bytes } → { files, skipped: not STL / 3MF, failed: could not be read or saved }
+async function importList(list) {
+  const r = { files: [], skipped: [], failed: [] };
+  for (const f of list) {
+    if (!okName(f.name)) { r.skipped.push(f.name); continue; }
+    try { r.files.push(await importBytes(f.name, await f.get())); } catch { r.failed.push(f.name); }
+  }
+  return r;
+}
+const norm = (r) => ({ files: (r && r.files) || [], skipped: (r && r.skipped) || [], failed: (r && r.failed) || [] });
+const openCbs = [];
+let openWaiting = [];
+const emitOpen = (ev) => {
+  ev = norm(ev);
+  if (!(ev.files.length || ev.skipped.length || ev.failed.length)) return;
+  if (!openCbs.length) { openWaiting.push(ev); return; }
+  for (const cb of openCbs) { try { cb(ev); } catch { } }
+};
+// native: the listener first, then whatever came before it (the file that started the app); the plugin
+// hands each file over once, either as an event or from takePending
+if (IS_NATIVE) (async () => { try { await DeviceFiles.addListener('open', emitOpen); emitOpen(await DeviceFiles.takePending()); } catch { } })();
+let pickInput = null;
+function browserPick() {
+  if (!pickInput) {
+    pickInput = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.stl,.3mf', id: 'devicefiles-input' });
+    pickInput.style.display = 'none';
+    document.body.appendChild(pickInput);
+  }
+  const inp = pickInput;
+  inp.value = '';
+  return new Promise((res) => {
+    const done = async () => {
+      inp.onchange = inp.oncancel = null;
+      res(await importList([...(inp.files || [])].map((f) => ({ name: f.name, get: async () => new Uint8Array(await f.arrayBuffer()) }))));
+    };
+    inp.onchange = done;
+    inp.oncancel = () => { inp.onchange = inp.oncancel = null; res(norm()); };
+    inp.click(); // still inside the click that called pick()
+  });
+}
+const toU8 = (b) => (b instanceof Uint8Array ? b : b instanceof ArrayBuffer ? new Uint8Array(b) : typeof b === 'string' ? toBytes(b) : Uint8Array.from(b || []));
+const deviceFiles = {
+  pick: async () => {
+    if (!IS_NATIVE) return browserPick();
+    return norm(await DeviceFiles.pick());
+  },
+  onOpen: (cb) => {
+    openCbs.push(cb);
+    const w = openWaiting; openWaiting = [];
+    for (const ev of w) { try { cb(ev); } catch { } }
+  },
+  // tests only: as if these files ({ name, bytes }: Uint8Array, ArrayBuffer, number array or base64) were shared to the app
+  ...(TEST_BASE ? { _testOpen: async (list) => {
+    const ev = await importList((list || []).map((f) => ({ name: f.name, get: async () => toU8(f.bytes) })));
+    emitOpen(ev);
+    return ev;
+  } } : {}),
+};
 
 window.shelfNative = {
   mobile: true, // the UI hides folders, LAN, camera, Google Drive and desktop-only options
   lang: cfg().options.lang,
   fs: vfs,
+  deviceFiles,
   gdrive: { status: async () => ({ available: false, connected: false, email: '' }) },
   getLibrary: async () => { await started; return cfg().library ? LIB : null; },
   useCloud: async () => {
@@ -548,7 +661,7 @@ window.shelfNative = {
         return { ok: true, ...(await inflight.get(key)) };
       } catch (e) { return { ok: false, error: e.message }; }
     },
-    modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0) + (IS_NATIVE ? (await nlist(NM)).reduce((a, f) => a + f.size, 0) : 0),
+    modelsSize: async () => (await tx('readonly', (st) => req(st.getAll(under('.shelf/models'))))).reduce((a, v) => a + (v.size || 0), 0) + (IS_NATIVE ? (await nlist('models')).reduce((a, f) => a + f.size, 0) : 0),
     onModel: (cb) => { modelListeners.push(cb); },
     ...(STREAM || !IS_NATIVE ? { prefetch: async (keys) => {
       await started;

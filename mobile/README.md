@@ -5,12 +5,13 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
 
 | Works on the phone | Hidden on the phone (for now) |
 |---|---|
-| Bambu sign-in (email + code, password, two-step code) | Choosing a models folder, adding files |
+| Bambu sign-in (email + code, password, two-step code) | Choosing a models folder (files are copied into the app instead) |
 | Print history from Bambu Cloud, covers, filters, success/failed | LAN mode, printer discovery, timelapses |
 | Stats and cost (filament + electricity prices) | Camera, alerts |
 | 3D view: the model is downloaded from Bambu when a print is opened | Google Drive archive, MakerWorld "my models", auto-update |
 | Live status and the printer screen (Bambu Cloud MQTT over WebSocket, while the app is open) | Background model downloads (nothing runs in the background) |
 | Hebrew / English, light / dark | |
+| STL / 3MF from the phone: the system file picker, and "Open with" / Share → PrintLog from other apps | |
 
 ## How it works
 
@@ -30,6 +31,18 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
   never cross the JS bridge as base64. Android 7–10 (the plugin wants storage permission there) still use the
   in-memory download. On the desktop too, models come only from Bambu for MakerWorld prints; a P2S doesn't
   let its own storage be downloaded.
+- **Device files**: the user's STL / 3MF files (every library path outside `.shelf`, e.g. `part.stl`) are real files in
+  the app's storage, `files/library/` (Directory.Data), read back through the WebView's file URL like the models.
+  `fs.list('')` merges them with the `.shelf` entries from IndexedDB, so the library scan finds them. They come in
+  through the native `DeviceFiles` plugin (`android/.../DeviceFilesPlugin.java`): `deviceFiles.pick()` opens the system
+  picker (ACTION_OPEN_DOCUMENT, several files), and `deviceFiles.onOpen(cb)` gets files opened or shared from other
+  apps (ACTION_VIEW, SEND, SEND_MULTIPLE; STL / 3MF MIME types and `application/octet-stream`, which many file managers
+  send for an .stl; the picker shows every type). Only `.stl` / `.3mf` names are kept (`.gcode.3mf` too); each file is copied once on a background
+  thread, as `name (2).stl` when the name is taken (a byte-identical file is kept once and comes back as `existed`).
+  Results: `{ files, skipped (not STL / 3MF), failed (could not be read) }`. **No storage
+  permission**: the picker and the share grant give access to each file. A file that starts the app is kept by the
+  plugin until the UI's listener is there, and handed over exactly once. In a desktop browser (development / tests)
+  the picker is a hidden `<input type=file id=devicefiles-input>` and the files go to IndexedDB.
 - **Live status**: `src/live-mobile.js`, MQTT 3.1.1 over `wss://us.mqtt.bambulab.com:8084/mqtt` (`cn.` for China),
   user `u_<uid>` + the token, with `LiveWatcher` from `app/live.js` (shared with the desktop engine). It runs only
   while the app is in front and stops in the background. The mock (`test/mock-bambu.js`) also serves it at `/mqtt`.
