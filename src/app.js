@@ -730,7 +730,7 @@ async function checkUpdate(manual, atOpen) {
 const MCP_SECTION = (m) => (!m ? '' : `<div class="mcp-sec"><div class="section-title">${_t('חיבור ל-Claude')}</div>
     <label class="chk"><input type="checkbox" id="omcp" ${m.enabled ? 'checked' : ''} ${m.hasLibrary ? '' : 'disabled'}> ${_t('לאפשר ל-Claude Desktop לקרוא את היסטוריית ההדפסות והטיימלפסים (קריאה בלבד, רק במחשב הזה)')}</label>
     <div class="hint">${_t('Claude מפעיל את החיבור רק בזמן שהוא משתמש בו, ושום דבר לא רץ ברקע. החיבור לא רואה את החשבון ב-Bambu, לא משנה כלום ולא פונה למדפסת.')}</div>
-    ${m.enabled ? `<div class="hint">${_t('כדי להוסיף אותו: לחץ „העתק הגדרות”, ב-Claude Desktop פתח Settings ← Developer ← Edit Config, הדבק את החלק של printlog בתוך mcpServers בקובץ claude_desktop_config.json, שמור והפעל מחדש את Claude.')}</div>
+    ${m.enabled ? `<div class="hint">${_t('כדי להוסיף אותו: לחץ „העתק הגדרות”, ב-Claude Desktop פתח <bdi dir="ltr">Settings → Developer → Edit Config</bdi>, הדבק את החלק של printlog בתוך mcpServers בקובץ claude_desktop_config.json, שמור והפעל מחדש את Claude.')}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-mcpcopy ${m.available ? '' : 'disabled'}>${_t('העתק הגדרות')}</button></div>
     ${m.available ? '' : `<div class="hint">${_t('קובץ החיבור חסר בגרסה הזו.')}</div>`}` : ''}</div>`);
 // print history: how long it is kept, and a plain copy (the file itself is encrypted, desktop only)
@@ -1573,7 +1573,8 @@ function tlDialog() {
 }
 
 /* ---------- "Open in Bambu Studio" (desktop only; the main process checks which file exists and finds the app) */
-const studioBtn = (cls = 'btn small', style = '') => (native && native.openInStudio ? `<button class="${cls}" data-studio${style ? ` style="${style}"` : ''}>${I.ext}${_t('פתח ב-Bambu Studio')}</button>` : '');
+// files: the candidates when known; none = a disabled button that says why, instead of an error on click
+const studioBtn = (cls = 'btn small', style = '', files) => (native && native.openInStudio ? `<button class="${cls}" data-studio${style ? ` style="${style}"` : ''}${files && !files.length ? ` disabled title="${esc(_t('אין קובץ של ההדפסה הזו לפתיחה ב-Bambu Studio'))}"` : ''}>${I.ext}${_t('פתח ב-Bambu Studio')}</button>` : '');
 // candidates in order: the library's project file, the printer's sliced file, the MakerWorld 3MF
 function studioFiles(model, entries) {
   const out = [], seen = new Set();
@@ -1790,7 +1791,7 @@ async function itemDialog(it) {
   const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   const mw = mwBtn(mwDesignId(it.runs.map((r) => r.entry)));
   d.innerHTML = _t`<div class="box wide item-box">
-    <div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1">${brk(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
+    <div class="dhead"><h3 style="margin:0;flex:1">${brk(it.name)}${it.plate && it.multiPlate ? _t` <span class="badge accent">פלטה ${it.plate}</span>` : ''}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>
     ${it.design ? `<div class="hint" style="margin:2px 0 8px">${esc(it.design)}</div>` : ''}
     <div class="item-top">
       <div class="item-cover">${u ? `<img src="${u}" alt="">` : `<div class="ph">${I.cube}</div>`}${cloudEnt ? _t`<div class="item-fetch"><div class="spin"></div><span>מוריד את המודל לתצוגה בתלת-ממד…</span></div>` : ''}</div>
@@ -1804,7 +1805,7 @@ async function itemDialog(it) {
         <dt>קובץ</dt><dd><span data-fstat>${cloudEnt ? _t('מוריד…') : _t('אין קובץ מתאים בתיקייה')}</span> <button class="btn small" data-link>שייך לקובץ…</button></dd>
       </dl>
     </div>
-    ${mw || studioBtn() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}${studioBtn()}</div>` : ''}
+    ${mw || studioBtn() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}${studioBtn('btn small', '', studioFiles(it.model, it.runs.map((r) => r.entry).filter(Boolean)))}</div>` : ''}
     <div data-cmp>${compareHTML(it.runs, null)}</div>
     <div class="section-title">כל ההדפסות</div>
     <div data-runs>${itemRunsHTML(it)}</div>
@@ -2239,7 +2240,7 @@ function renderDups() {
         <div class="dacts">
           ${m ? `<button class="btn small ghost" data-dupopen="${esc(m.id)}">${esc(_t('פתח'))}</button>` : ''}
           ${canReveal() ? `<button class="btn small ghost" data-dupreveal>${I.folder}${esc(_t('הצג בתיקייה'))}</button>` : ''}
-          ${canTrash() ? `<button class="btn small ghost" data-duptrash>${esc(_t('העבר לאשפה'))}</button>` : ''}
+          ${canTrash() ? `<button class="btn small ghost danger" data-duptrash>${esc(_t('העבר לאשפה'))}</button>` : ''}
         </div></div>`; }).join('')}
     </div>`).join('');
   g.innerHTML = `<div class="dups" style="grid-column:1/-1">${head}${body}</div>`;

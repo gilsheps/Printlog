@@ -644,17 +644,16 @@ async function runCloud() {
       await win.waitForFunction(() => !document.querySelector('#grid .tlnote'), null, { timeout: 5000 });
       return `linked to ${key}`;
     }
-    await check('print dialog: "Open in Bambu Studio" says clearly when there is no file', async () => {
+    await check('print dialog: "Open in Bambu Studio" is disabled and says why when there is no file', async () => {
       await nav(win, 'ok');
       const key = await win.evaluate(() => { const S = window.__shelf.S; return [...document.querySelectorAll('#grid .card[data-item]')].map((r) => r.dataset.item).find((k) => S.items.get(k) && !S.items.get(k).model); });
       if (!key) return 'every print has a file: skipped';
       await win.click(`#grid .card[data-item="${key}"] .body`);
       await win.waitForSelector('.dialog .item-box [data-studio]', { timeout: 5000 });
       await h.shot('18_print_dialog.png');
-      await win.click('.dialog .item-box [data-studio]');
-      await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /Bambu Studio/.test(t.textContent)), null, { timeout: 5000 });
-      const t = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => /Bambu Studio/.test(x)));
-      try { assert(/אין קובץ לפתוח|Nothing to open/.test(t), 'unexpected: ' + t); } finally { await win.evaluate(() => document.querySelectorAll('.dialog').forEach((d) => d.remove())); }
+      // no file: the button is disabled and says why (no red error on click)
+      const b = await win.evaluate(() => { const e = document.querySelector('.dialog .item-box [data-studio]'); return { disabled: e.disabled, title: e.title }; });
+      try { assert(b.disabled && /Bambu Studio/.test(b.title), 'unexpected: ' + JSON.stringify(b)); } finally { await win.evaluate(() => document.querySelectorAll('.dialog').forEach((d) => d.remove())); }
     });
     for (const v of ['ok', 'stats']) await check(`cloud: "${v}" view renders`, async () => { const b = h.pageErrors.length; await nav(win, v); assert(h.pageErrors.length === b, h.pageErrors.slice(b).join(' | ')); });
     await h.shot('14_cloud_stats.png');
