@@ -70,6 +70,9 @@ function certs() {
 
 /* ---------------- fake LAN printer: minimal MQTT 3.1.1 broker over TLS */
 const SERIAL = 'SER1';
+// a fresh fake access code per run: another test run's app (other worktree) that reaches this broker is refused
+// and cannot take the subscription that the reports go to
+const ACCESS = String(10000000 + Math.floor(Math.random() * 89999999));
 const enc = (n) => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; o.push(d); } while (n); return Buffer.from(o); };
 const pkt = (t, b) => Buffer.concat([Buffer.from([t]), enc(b.length), b]);
 const s16 = (s) => { const b = Buffer.from(s); const l = Buffer.alloc(2); l.writeUInt16BE(b.length); return Buffer.concat([l, b]); };
@@ -86,7 +89,13 @@ function fakePrinter(cred) {
         if (buf.length < i + len) return;
         const type = buf[0] >> 4, body = buf.subarray(i, i + len);
         buf = buf.subarray(i + len);
-        if (type === 1) { st.connects++; st.goodPass = body.includes(Buffer.from('12345678')); s.write(pkt(0x20, Buffer.from([0, st.goodPass ? 0 : 4]))); }
+        if (type === 1) {
+          const ok = body.includes(Buffer.from(ACCESS));
+          if (ok) { st.connects++; st.goodPass = true; s.authed = true; } else st.refused = (st.refused || 0) + 1;
+          s.write(pkt(0x20, Buffer.from([0, ok ? 0 : 4])));
+          if (!ok) s.end();
+        }
+        else if (!s.authed) continue;
         else if (type === 8) { st.subs++; st.sock = s; s.write(pkt(0x90, Buffer.concat([body.subarray(0, 2), Buffer.from([0])]))); }
         else if (type === 3 && body.includes(Buffer.from('pushall'))) st.pushall++;
         else if (type === 12) s.write(pkt(0xd0, Buffer.alloc(0)));
@@ -214,7 +223,7 @@ async function runLan(cred) {
   const trashDir = path.join(TMP, 'lan-trash'); // fs:trash moves here instead of the real system trash
   const nFiles = (function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(stl|3mf)$/i.test(e.name) ? 1 : 0), 0); })(lib);
   console.log(`      fixtures: ${nFiles} model files (${how})`);
-  const prof = profile('lan', { library: lib, mode: 'lan', printers: [{ serial: SERIAL, name: 'P2S', model: 'P2S', ip: '127.0.0.1', access_code: '12345678' }], options: { lang: 'he', notify: false, autoUpdate: false, openAtLogin: false, closeToTray: false } });
+  const prof = profile('lan', { library: lib, mode: 'lan', printers: [{ serial: SERIAL, name: 'P2S', model: 'P2S', ip: '127.0.0.1', access_code: ACCESS }], options: { lang: 'he', notify: false, autoUpdate: false, openAtLogin: false, closeToTray: false } });
   let printer = null;
   if (cred) {
     printer = fakePrinter(cred);
@@ -291,7 +300,7 @@ async function runLan(cred) {
       await check('LAN: engine connects to the printer with the access code and subscribes', async () => {
         const t = Date.now();
         while (!(printer.sock && printer.pushall) && Date.now() - t < 20000) await sleep(200);
-        assert(printer.connects > 0, 'no MQTT CONNECT reached the fake printer');
+        assert(printer.connects > 0, `no MQTT CONNECT with this run's access code reached the fake printer${printer.refused ? ` (${printer.refused} refused: another test run on this machine?)` : ''}`);
         assert(printer.goodPass, 'access code missing in CONNECT');
         assert(printer.sock, 'no SUBSCRIBE');
         assert(printer.pushall, 'no pushall request');
@@ -396,7 +405,7 @@ async function runLan(cred) {
       const txt = await mainEval(h.app, ({ clipboard }) => clipboard.readText());
       const s = JSON.parse(txt).mcpServers.printlog;
       assert(s.env.ELECTRON_RUN_AS_NODE === '1' && /mcp-server\.js$/.test(s.args[0]) && fs.existsSync(s.args[0]), txt);
-      assert(!/token|access_code|12345678/i.test(txt), 'setup text carries a secret');
+      assert(!/token|access_code/i.test(txt) && !txt.includes(ACCESS), 'setup text carries a secret');
       await win.uncheck('.settings #omcp');
       await win.waitForSelector('.settings [data-mcpcopy]', { state: 'detached', timeout: 5000 });
       assert(!fs.existsSync(f), 'mcp.json still there after turning it off');
@@ -695,7 +704,25 @@ async function cleanup() { for (const f of cleanups.splice(0)) { try { await f()
 let exiting = false;
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (exiting) return; exiting = true; console.log('\ninterrupted, cleaning up'); await cleanup(); process.exit(130); });
 
+// One desktop smoke run at a time on this machine (other worktrees / agents): the fake printer needs
+// 127.0.0.1:8883 and two Electron apps under test slow each other down. Wait for the other run (stale lock = dead pid).
+const LOCK = path.join(os.tmpdir(), 'printlog-desktop-smoke.lock');
+async function takeLock() {
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  let told = false;
+  for (const t = Date.now(); Date.now() - t < 15 * 60000;) {
+    try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); cleanups.push(() => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK); } catch { } }); return; }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+    const pid = +(() => { try { return fs.readFileSync(LOCK, 'utf8'); } catch { return 0; } })();
+    if (pid && !alive(pid)) { try { fs.unlinkSync(LOCK); } catch { } continue; }
+    if (!told) { told = true; console.log(`      waiting for another desktop smoke run (pid ${pid}) to finish…`); }
+    await sleep(1000);
+  }
+  throw new Error('another desktop smoke run held ' + LOCK + ' for 15 minutes');
+}
+
 (async () => {
+  await takeLock();
   fs.mkdirSync(SHOTS, { recursive: true });
   if (!fs.existsSync(path.join(ROOT, 'app', 'renderer', 'index.html'))) throw new Error('app/renderer/index.html missing: run `npm run app:prepare` (or `npm run test:desktop`)');
   console.log(`PrintLog desktop smoke test · ${process.platform} · electron ${require('electron/package.json').version}`);
