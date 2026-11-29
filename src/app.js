@@ -1997,7 +1997,15 @@ function renderMine() {
   if (!r.ok) {
     if (r.code === 'no-user') g.innerHTML = who(_t('צריך לדעת מי אתה ב-MakerWorld'), _t('התחבר לחשבון Bambu בהגדרות, או הדבק כאן את הקישור לפרופיל שלך ב-MakerWorld:'));
     else if (r.code === 'custom-handle') g.innerHTML = who(_t('עוד אי אפשר לזהות שם פרופיל מותאם אישית'), _t('התחבר לחשבון Bambu בהגדרות, או הדבק את הקישור לפרופיל שמסתיים ב-@user_ ומספר:'));
-    else g.innerHTML = box(`<b>${_t('לא הצלחנו להגיע ל-MakerWorld')}</b><div>${_t('בדוק את החיבור לאינטרנט ונסה שוב.')}${r.status ? ` (${esc(r.status)})` : ''}</div><div style="margin-top:12px"><button class="btn" data-mwrefresh>${I.refresh}${_t('נסה שוב')}</button></div>`);
+    else {
+      // the server answered but refused (4xx, e.g. Cloudflare's 403): not the user's internet. The profile page
+      // still opens in the browser, so offer that instead of a dead end.
+      const refused = r.code === 'http' && r.status >= 400 && r.status < 500;
+      const open = r.profileUrl ? `<button class="btn primary" data-mwurl="${esc(r.profileUrl)}">${I.ext}${_t('פתח את הפרופיל שלי ב-MakerWorld')}</button> ` : '';
+      g.innerHTML = box(`<b>${refused ? _t('MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה') : _t('לא הצלחנו להגיע ל-MakerWorld')}</b>
+        <div>${refused ? (r.profileUrl ? _t('אפשר לראות אותם בדף הפרופיל שלך בדפדפן.') : _t('נסה שוב מאוחר יותר.')) : _t('בדוק את החיבור לאינטרנט ונסה שוב.')}${r.status ? ` (${esc(r.status)})` : ''}</div>
+        <div style="margin-top:12px">${open}<button class="btn" data-mwrefresh>${I.refresh}${_t('נסה שוב')}</button></div>`);
+    }
     const inp = $('#mwprof', g);
     if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') saveMwProfile(inp.value); };
     return;

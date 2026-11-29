@@ -89,9 +89,11 @@ async function fetchPublished(uid, region, { fetchImpl } = {}) {
 
 const cache = new Map(); // uid|region -> result; the list rarely changes and the screen may be opened often
 async function mine(cfg, { refresh, fetchImpl } = {}) {
+  let link; // the profile page still works in a browser when the API refuses us (e.g. a 403 from Cloudflare)
   try {
     const who = await whoAmI(cfg, { fetchImpl });
     if (who.code) return { ok: false, code: who.code };
+    link = profileUrl(who.uid, who.region);
     const key = `${who.uid}|${who.region}`, hit = cache.get(key);
     if (!refresh && hit && Date.now() - hit.fetchedAt < TTL) return { ...hit, source: who.source };
     const { total, hits } = await fetchPublished(who.uid, who.region, { fetchImpl });
@@ -99,7 +101,8 @@ async function mine(cfg, { refresh, fetchImpl } = {}) {
     cache.set(key, res);
     return res;
   } catch (e) {
-    return e.code === 'http' ? { ok: false, code: 'http', status: e.status } : { ok: false, code: 'network' };
+    const res = e.code === 'http' ? { ok: false, code: 'http', status: e.status } : { ok: false, code: 'network' };
+    return link ? { ...res, profileUrl: link } : res;
   }
 }
 

@@ -12,7 +12,8 @@
     "dist:mac": "npm run app:prepare && electron-builder --mac",
     "dist:win": "npm run app:prepare && electron-builder --win",
     "test:ui": "playwright test -c test/ui/playwright.config.js",
-    "test:desktop": "npm run app:prepare && node test/desktop/smoke.test.js"
+    "test:desktop": "npm run app:prepare && node test/desktop/smoke.test.js",
+    "test:live": "node test/live/makerworld.live.js"
   },
   "author": "Gil Sheps",
   "license": "MIT",

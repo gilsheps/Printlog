@@ -23,6 +23,9 @@ Run these in order. Stop at the first failure, fix it, and start again from step
    - `npm run test:ui`: Playwright on phone, tablet and desktop sizes, Hebrew + English, light + dark. Look at
      `test/ui/shots/` too.
    - Android release: also install the build on the emulator on `buildpc` and open the changed screens.
+   - Before a release: `npm run test:live`, a call to the real MakerWorld API with the app's own request (the other
+     tests fake the network, so a block on Bambu's side, like Cloudflare's 403, only shows up here). No token used.
+     A failure doesn't block the release by itself, but report it to Gil.
 
 3. **Code review of the change**: review what `git log origin/main..HEAD` and `git diff origin/main` contain
    (use the `code-review` skill on that range when it is available). Look in particular for:

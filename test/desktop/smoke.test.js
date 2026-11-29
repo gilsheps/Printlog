@@ -459,6 +459,20 @@ async function runCloud() {
     await check('cloud: no phone-only "Add files from the device" on the desktop', async () => {
       assert((await win.locator('[data-devfiles], #devicefiles-input').count()) === 0, 'phone-only device files button / input on the desktop');
     });
+    await check('cloud: MakerWorld refusing (403) offers the profile page, not an internet error', async () => {
+      // the real API is not called in tests: answer mw:mine the way makerworld.mine does when Cloudflare says 403
+      await h.app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('mw:mine');
+        ipcMain.handle('mw:mine', () => ({ ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@user_1000001' }));
+      });
+      await win.click('#side [data-nav="view"][data-val="mine"]');
+      const btn = win.locator('#grid [data-mwurl="https://makerworld.com/en/@user_1000001"]');
+      await btn.waitFor({ timeout: 10000 });
+      assert((await win.locator('#grid [data-mwrefresh]').count()) === 1, 'no retry button');
+      const txt = await win.textContent('#grid');
+      assert(!/החיבור לאינטרנט/.test(txt), 'still blames the internet connection: ' + txt.trim().slice(0, 120));
+      await win.click('#side [data-nav="view"][data-val="ok"]');
+    });
     await check('run 2 (cloud): no pageerror in the renderer', async () => { assert(!h.pageErrors.length, h.pageErrors.join(' | ')); });
     await check('run 2 (cloud): no uncaught exception in the main process', async () => { const m = await h.mainExceptions(); assert(!m.length, m.join('\n')); });
     if (h.consoleErrors.length) console.log(`      note: ${h.consoleErrors.length} console.error line(s) in run 2, e.g. ${h.consoleErrors.slice(0, 3).join(' | ')}`);

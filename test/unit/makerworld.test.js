@@ -84,8 +84,10 @@ const fakeFetch = (total, status = 200) => async (url) => {
   assert.strictEqual(calls.length, 1, 'second call served from cache');
   await mw.mine(c, { refresh: true, fetchImpl: fakeFetch(2) });
   assert.strictEqual(calls.length, 2, 'refresh skips the cache');
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_8' } }, { fetchImpl: fakeFetch(1, 503) }), { ok: false, code: 'http', status: 503 });
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_9' } }, { fetchImpl: async () => { throw new Error('ECONNRESET'); } }), { ok: false, code: 'network' });
+  // a refused or failed call still says where the profile is, so the UI can open it in the browser
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_8' } }, { fetchImpl: fakeFetch(1, 503) }), { ok: false, code: 'http', status: 503, profileUrl: 'https://makerworld.com/en/@user_8' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_77' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@user_77' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_9' } }, { fetchImpl: async () => { throw new Error('ECONNRESET'); } }), { ok: false, code: 'network', profileUrl: 'https://makerworld.com/en/@user_9' });
   assert.deepStrictEqual(await mw.mine({}), { ok: false, code: 'no-user' });
   assert.deepStrictEqual(await mw.mine({ options: { mwProfile: '@gilsheps' } }), { ok: false, code: 'custom-handle' });
   console.log('makerworld ok');

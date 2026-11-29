@@ -682,5 +682,9 @@
  "הקובץ יפתח אחרי שתסיים את ההגדרה": "The file will open once you finish setting up",
  "לא הצלחנו לקרוא את הקובץ {}": "Couldn't read the file {}",
  "לא הצלחנו לקרוא {} קבצים": "Couldn't read {} files",
- "הקבצים כבר נמצאים בספרייה": "The files are already in the library"
+ "הקבצים כבר נמצאים בספרייה": "The files are already in the library",
+ "פתח את הפרופיל שלי ב-MakerWorld": "Open my MakerWorld profile",
+ "MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה": "MakerWorld isn't letting the app load your models right now",
+ "אפשר לראות אותם בדף הפרופיל שלך בדפדפן.": "You can see them on your profile page in the browser.",
+ "נסה שוב מאוחר יותר.": "Try again later."
 }
