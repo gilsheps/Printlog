@@ -1241,10 +1241,10 @@ function renderShell() {
     const b = e.target.closest('[data-nav]');
     if (!b) return;
     const [kind, val] = [b.dataset.nav, b.dataset.val];
-    if (kind === 'view') { S.view = val; S.tag = null; S.folder = null; lib.data.prefs = { ...(lib.data.prefs || {}), view: val }; lib.save(); }
+    if (kind === 'view') { S.view = val; S.tag = null; S.folder = null; if (val !== 'dups') { lib.data.prefs = { ...(lib.data.prefs || {}), view: val }; lib.save(); } }
     if (kind === 'tag') { S.tag = S.tag === val ? null : val; }
     if (kind === 'folder') { S.folder = S.folder === val ? null : val; }
-    if (kind === 'src') { S.src = S.src === val ? null : val; if (S.src && ['ok', 'fail', 'history', 'inbox', 'mine', 'stats'].includes(S.view)) S.view = 'all'; }
+    if (kind === 'src') { S.src = S.src === val ? null : val; if (S.src && ['ok', 'fail', 'history', 'inbox', 'mine', 'stats', 'dups'].includes(S.view)) S.view = 'all'; }
     renderAll();
   });
   $('#grid').addEventListener('click', onGridClick);
@@ -1382,6 +1382,7 @@ function renderSidebar() {
     ['fav', _t('מועדפים'), I.starO, cnt((m) => m.favorite)],
     ['never', _t('עוד לא הודפסו'), '<span class="dot sdot never"></span>', cnt((m) => M.status(m) === 'never')],
     ['versions', _t('עם כמה גרסאות'), I.merge, cnt((m) => m.versions.length > 1)],
+    ['dups', _t('כפילויות'), I.copy, dupCount()],
   ];
   const nav = ([k, l, ic, c]) => `<button class="nav-item ${S.view === k && !S.tag && S.folder == null ? 'active' : ''}" data-nav="view" data-val="${k}">${ic}<span class="lbl">${l}</span><span class="count">${c}</span></button>`;
   const folderList = [...folders.entries()].filter(([d]) => !d.startsWith("@gdrive")).sort((a, b) => a[0].localeCompare(b[0], loc()));
@@ -1900,6 +1901,7 @@ function renderToolbar() {
   const hist = S.view === 'history' && !S.tag && S.folder == null;
   const itemsView = (S.view === 'ok' || S.view === 'fail') && !S.tag && S.folder == null;
   if (isMineView()) { renderMineToolbar(); return; }
+  if (isDupsView()) { renderDupsToolbar(); return; }
   if (isStatsView()) { $('#toolbar').innerHTML = `<span class="title">${esc(_t('סטטיסטיקות ועלות'))}</span><span id="prog" class="progress"></span>`; if (S.progress) setProgress(S.progress.label, S.progress.frac); return; }
   const n = inbox ? (S.unmatched || []).length : hist ? historyRows().length : itemsView ? printItems().filter((it) => (S.view === 'ok' ? it.n.ok : it.n.fail + it.n.cancel + it.n.partial)).length : filtered().length;
   const title = (S.tag ? `#${S.tag}` : S.folder != null ? (S.folder || _t('תיקייה ראשית')) : { all: _t('כל הקבצים'), fav: _t('מועדפים'), ok: _t('הדפסות שהצליחו'), fail: _t('הדפסות שנכשלו'), never: _t('עוד לא הודפסו'), versions: _t('עם כמה גרסאות'), inbox: _t('הדפסות לא משויכות'), history: _t('כל ההדפסות'), mine: _t('המודלים שלי ב-MakerWorld') }[S.view]) + (S.src && !inbox && !hist && !itemsView ? ' · ' + SRC[S.src][0] : '');
@@ -2153,6 +2155,7 @@ function renderGrid() {
   if (S.view === 'history' && !S.tag && S.folder == null) { $('#grid').classList.remove('selecting'); S.visible = []; renderHistory(); return; }
   if ((S.view === 'ok' || S.view === 'fail') && !S.tag && S.folder == null) { renderItems(S.view); return; }
   if (isStatsView()) { $('#grid').classList.remove('selecting'); S.visible = []; renderStatsView(); return; }
+  if (isDupsView()) { $('#grid').classList.remove('selecting'); S.visible = []; renderDups(); return; }
   if (isMineView()) { renderMine(); return; }
   const list = filtered();
   const entries = gridEntries(list);
@@ -2172,6 +2175,93 @@ function renderGrid() {
     const p = M.cur(m).path;
     if (M.rec(p).thumb && !lib.thumbURLs.has(plate ? p + '#' + plate.id : p)) refreshThumb(p);
   }
+}
+
+/* ================= duplicate files (src/dups.js) ================= */
+// same bytes under another name or folder, found by content hash (never by name). Files are read only while
+// this view is open, only when their size matches another file's, and only once per version (the hash is
+// kept in library.json). Nothing is deleted or moved by itself: "Move to trash" asks first, naming the file.
+const isDupsView = () => S.view === 'dups' && !S.tag && S.folder == null;
+const canReveal = () => !!(native && native.fs && native.fs.reveal);
+const canTrash = () => !!(native && native.fs && native.fs.trash);
+// the sidebar count: known only once every candidate has a hash (nothing is read for it)
+function dupCount() {
+  if (!lib || !lib.data) return '';
+  if (lib.dupPending().length) return S.dupRun ? '…' : '';
+  return lib.dupGroups().length || '';
+}
+function dupGroupsShown() {
+  const terms = S.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const gs = lib.dupGroups();
+  return terms.length ? gs.filter((g) => g.files.some((f) => terms.every((t) => f.path.toLowerCase().includes(t)))) : gs;
+}
+async function runDups() {
+  if (S.dupRun || !lib.dupPending().length) return;
+  const gen = (S.dupGen = (S.dupGen || 0) + 1);
+  S.dupRun = true;
+  setProgress(_t('מחפש כפילויות…'), 0);
+  let r = null;
+  try {
+    r = await lib.hashDuplicates({
+      cancelled: () => !isDupsView() || gen !== S.dupGen,
+      progress: (i, n) => { if (isDupsView()) setProgress(_t`מחפש כפילויות… ${i}/${n}`, i / n); },
+    });
+  } catch (e) { toast(_t('בדיקת הכפילויות נכשלה: ') + cleanErr(e), true); }
+  S.dupRun = false;
+  setProgress(null);
+  if (r && r.failed) toast(_t`${r.failed} קבצים לא נקראו`, true);
+  renderSidebar();
+  if (isDupsView()) { renderToolbar(); renderGrid(); }
+}
+function renderDupsToolbar() {
+  const n = lib.dupPending().length ? null : dupGroupsShown().length;
+  $('#toolbar').innerHTML = `<span class="title">${esc(_t('כפילויות'))}</span>${n != null ? `<span>${esc(n === 1 ? _t('קבוצה אחת') : _t`${n} קבוצות`)}</span>` : ''}
+    ${S.q ? _t('<button class="btn small ghost" data-clear>נקה סינון</button>') : ''}
+    <span id="prog" class="progress"></span>`;
+  if (S.progress) setProgress(S.progress.label, S.progress.frac);
+}
+function modelOfPath(path) { return M.list().find((m) => m.versions.some((v) => v.path === path)) || null; }
+function renderDups() {
+  const g = $('#grid');
+  const waiting = lib.dupPending().length;
+  const gs = waiting ? [] : dupGroupsShown();
+  const head = `<div class="dups-head">${esc(_t('קבצים עם תוכן זהה בשמות או בתיקיות שונים. הזיהוי לפי התוכן בלבד, לא לפי השם. שום קובץ לא נמחק או מוזז בלי שתבקש.'))}</div>`;
+  let body;
+  if (waiting) body = `<div class="empty"><b>${esc(_t('מחפש כפילויות…'))}</b>${esc(_t`בודק ${waiting} קבצים באותו גודל`)}</div>`;
+  else if (!gs.length) body = `<div class="empty"><b>${esc(S.q ? _t('אין תוצאות') : _t('לא נמצאו כפילויות'))}</b>${esc(S.q ? _t('נסה חיפוש אחר או נקה את הסינון.') : _t('אין בספרייה שני קבצים עם תוכן זהה.'))}</div>`;
+  else body = gs.map((grp) => `<div class="dgroup" data-hash="${esc(grp.hash)}">
+      <div class="dg-head"><b>${esc(_t`${grp.files.length} עותקים`)}</b><span><bdi>${fmtBytes(grp.size)}</bdi> ${esc(_t('כל אחד'))}</span></div>
+      ${grp.files.map((f) => { const m = modelOfPath(f.path); return `<div class="irow drow" data-dpath="${esc(f.path)}">
+        <div class="ii"><div class="it">${brk(baseName(f.path))}</div>
+          <div class="isub"><bdi>${esc(dispPath(dirName(f.path) || _t('תיקייה ראשית')))}</bdi> · <bdi>${fmtBytes(f.size)}</bdi> · <bdi>${esc(fmtDate(new Date(f.mtime).toISOString()))}</bdi></div></div>
+        <div class="dacts">
+          ${m ? `<button class="btn small ghost" data-dupopen="${esc(m.id)}">${esc(_t('פתח'))}</button>` : ''}
+          ${canReveal() ? `<button class="btn small ghost" data-dupreveal>${I.folder}${esc(_t('הצג בתיקייה'))}</button>` : ''}
+          ${canTrash() ? `<button class="btn small ghost" data-duptrash>${esc(_t('העבר לאשפה'))}</button>` : ''}
+        </div></div>`; }).join('')}
+    </div>`).join('');
+  g.innerHTML = `<div class="dups" style="grid-column:1/-1">${head}${body}</div>`;
+  if (waiting) runDups();
+}
+function onDupsClick(e) {
+  const op = e.target.closest('[data-dupopen]');
+  if (op) { S.openPlate = 0; openModal(op.dataset.dupopen); return true; }
+  const row = e.target.closest('[data-dpath]');
+  if (!row) return false;
+  const path = row.dataset.dpath;
+  if (e.target.closest('[data-dupreveal]')) { native.fs.reveal(path).catch((er) => toast(cleanErr(er), true)); return true; }
+  if (e.target.closest('[data-duptrash]')) { trashDup(path); return true; }
+  return true;
+}
+async function trashDup(path) {
+  const ok = await dialog(_t('להעביר לאשפה?'), `${esc(_t('הקובץ יועבר לאשפה של המערכת (אפשר לשחזר אותו משם):'))}<br><bdi class="mono">${esc(dispPath(path))}</bdi>`, [
+    { label: _t('העבר לאשפה'), value: true, danger: true },
+    { label: _t('ביטול'), value: false },
+  ]);
+  if (!ok) return;
+  try { await native.fs.trash(path); } catch (e) { toast(cleanErr(e), true); return; }
+  toast(_t('הקובץ הועבר לאשפה'));
+  await rescan(false, true);
 }
 
 /* ================= my MakerWorld models (designs the user published) ================= */
@@ -2321,6 +2411,7 @@ function onGridClick(e) {
   if (e.target.closest('[data-tlunmatched]')) { tlDialog(); return; }
   if (e.target.closest('.inbox')) { onInboxClick(e); return; }
   if (isMineView() && onMineClick(e)) return;
+  if (isDupsView() && onDupsClick(e)) return;
   const cb = e.target.closest('[data-cloud]');
   if (cb) { e.stopPropagation(); onCloudBtn(cb.dataset.cloud); return; }
   const tl = e.target.closest('[data-tl]');

@@ -1,6 +1,7 @@
 // Library storage: lives inside the chosen folder, in ".shelf/"
 import { fileKind } from './parse.js';
 import { toBlob, native } from './native.js';
+import { hashPending, pending, groups, sha256Hex } from './dups.js';
 
 const META_DIR = '.shelf';
 const LIB_FILE = 'library.json';
@@ -200,6 +201,21 @@ export class Library {
     await w.close();
     const f = await h.getFile();
     return { path, size: f.size, mtime: f.lastModified };
+  }
+
+  /* ---------- duplicates (src/dups.js) ---------- */
+  // SHA-256 of one library file: the desktop app streams it in the main process, elsewhere it is read here
+  async hashFile(path) {
+    if (native && native.fs && native.fs.hash) return native.fs.hash(path);
+    return sha256Hex(await (await this.getFile(path)).arrayBuffer());
+  }
+  dupPending() { return pending(this.data.files); }
+  dupGroups() { return groups(this.data.files); }
+  // hash the files that may be duplicates and have no stored hash yet; the hashes go into library.json
+  async hashDuplicates(opts = {}) {
+    const r = await hashPending(this.data.files, (p) => this.hashFile(p), opts);
+    if (r.hashed) this.save();
+    return r;
   }
 
   /* ---------- thumbnails ---------- */

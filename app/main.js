@@ -124,6 +124,29 @@ ipcMain.handle('fs:remove', async (_e, rel) => {
   await fs.promises.rm(p, { recursive: true, force: true });
 });
 
+/* ---------------- duplicates view: hash, show in folder, move to the system trash */
+// a model file of the user's in the library folder (not PrintLog's own .shelf data, the archive or Drive)
+const isUserModel = (rel) => { rel = String(rel || ''); return !rel.startsWith('@') && /\.(stl|3mf)$/i.test(rel) && !rel.split('/').includes('.shelf'); };
+ipcMain.handle('fs:hash', (_e, rel) => new Promise((res, rej) => {
+  if (!isUserModel(rel)) return rej(new Error('not a library model file'));
+  const h = require('crypto').createHash('sha256');
+  fs.createReadStream(resolveRel(rel)).on('error', rej).on('data', (c) => h.update(c)).on('end', () => res(h.digest('hex')));
+}));
+ipcMain.handle('fs:reveal', (_e, rel) => { if (!isUserModel(rel)) throw new Error('not a library model file'); shell.showItemInFolder(resolveRel(rel)); return true; });
+// only after the window asked the user (a dialog naming the file); the file goes to the trash, never deleted
+ipcMain.handle('fs:trash', async (_e, rel) => {
+  if (!isUserModel(rel)) throw new Error('not a library model file');
+  const p = resolveRel(rel);
+  if (process.env.PRINTLOG_TRASH_TEST_DIR) { // desktop smoke test: a stand-in trash folder, the real one is left alone
+    const d = path.join(process.env.PRINTLOG_TRASH_TEST_DIR, path.basename(p));
+    await fs.promises.mkdir(path.dirname(d), { recursive: true });
+    await fs.promises.rename(p, d);
+    return true;
+  }
+  await shell.trashItem(p);
+  return true;
+});
+
 /* ---------------- library + settings */
 // "cloud only": no folder of the user's; PrintLog keeps its data (and downloaded models) in its own app folder
 const INTERNAL_LIB = () => path.join(app.getPath('userData'), 'library');
