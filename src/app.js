@@ -408,7 +408,9 @@ async function rescan(first, quiet) {
 
 async function syncPrints(force) {
   if (!lib) return;
-  const { data, changed } = await readSyncFile(lib);
+  const { data, changed, reset } = await readSyncFile(lib);
+  // the saved history couldn't be opened here (another computer, a reinstall): it was set aside, not overwritten
+  if (reset) toast(_t`לא הצלחנו לפתוח את היסטוריית ההדפסות השמורה (היא הוצפנה במחשב אחר או לפני התקנה מחדש). הקובץ נשמר בצד בשם ${reset.name}, וההיסטוריה נבנית מחדש מהענן של Bambu.`, true);
   S.sync = data;
   if (data && (changed || force)) {
     lib.autoMatch = S.autoMatch;
@@ -720,6 +722,10 @@ async function checkUpdate(manual, atOpen) {
 }
 
 /* ---------- desktop app: settings ---------- */
+// print history: how long it is kept, and a plain copy (the file itself is encrypted, desktop only)
+const HIST_ROWS = (st) => (native && native.history ? `<div class="section-title">${_t('היסטוריית ההדפסות')}</div>
+    <div class="field" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px"><label style="margin:0">${_t('לשמור הדפסות מ-')}</label><select class="inp" id="ohistkeep" style="width:auto">${[[3, _t('3 החודשים האחרונים')], [6, _t('6 החודשים האחרונים')], [12, _t('השנה האחרונה')], [0, _t('כל הזמן')]].map(([k, l]) => `<option value="${k}" ${(+st.options.historyMonths || 0) === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small" data-histexport>${I.download}${_t('ייצא היסטוריה')}</button></div>
+    <div class="hint">${_t('ההיסטוריה נשמרת מוצפנת במחשב הזה. „ייצא היסטוריה” שומר עותק לא מוצפן (JSON ו-CSV) במקום שתבחר, לגיבוי או למעבר למחשב אחר. הדפסות ישנות יוצאות רק מההיסטוריה: המודלים והטיימלפסים נשארים.')}</div>` : '');
 async function nativeSettings() {
   let st = await native.sync.getState();
   let gd = await native.gdrive.status().catch(() => null);
@@ -788,6 +794,7 @@ async function nativeSettings() {
     <div class="hint">קבצים שהצליחו אפשר להעלות ל-Drive ולמחוק מהמחשב (בטאב „הדפסות שהצליחו”, או מתוך קובץ). הם ממשיכים להופיע עם ☁ ונפתחים כרגיל. בחלון של Google חשוב לסמן את התיבה של Google Drive. PrintLog רואה ב-Drive רק את הקבצים שהוא עצמו העלה, ולא נוגע בהגדרות של Google Drive במחשב.</div>
     ${st.archiveDir ? _t`<div class="acct" style="margin-top:6px"><span>תיקיית ארכיון מקומית: <b class="ltr mono">${esc(st.archiveDir)}</b></span><button class="btn small ghost" data-cleararchive>הסר</button></div>` : ''}
     <div class="acct" style="margin-top:10px">${st.libraryInternal ? _t`<span>תצוגת ענן בלבד, בלי תיקייה משלך</span><button class="btn small" data-changelib>בחר תיקיית מודלים</button>` : _t`<span>תיקיית המודלים: <b class="ltr mono">${esc(st.library || '')}</b></span><button class="btn small" data-changelib>החלף תיקייה</button>`}</div>
+    ${HIST_ROWS(st)}
     <div class="actions" style="margin-top:16px"><button class="btn primary" data-save>שמור</button><button class="btn" data-close>סגור</button><span style="margin-inline-start:auto;color:var(--ink3);font-size:12px;align-self:center">גרסה ${esc(st.version || '')}</span>${S.updateAvail ? _t`<button class="btn small upd-btn" data-doupd>עדכן לגרסה ${esc(S.updateAvail.latest)}</button>` : _t`<button class="btn small ghost" data-checkupd>בדוק עדכונים</button>`}</div>
     ${native.wipe ? _t`<div class="hint" style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">רוצה להסיר את PrintLog לגמרי? <button class="btn small ghost danger" data-wipe>מחק את כל הנתונים של PrintLog</button></div>` : ''}
   </div>`;
@@ -810,6 +817,23 @@ async function nativeSettings() {
     if (!quiet) toast(_t('ההגדרות נשמרו'));
   };
   box.addEventListener('change', async (e) => {
+    if (e.target.id === 'ohistkeep') {
+      const sel = e.target, months = +sel.value, cur = +st.options.historyMonths || 0;
+      // a shorter period removes prints: say how many and ask first
+      if (months && (!cur || months < cur)) {
+        const pv = await native.history.retentionPreview(months).catch(() => null);
+        if (pv && pv.remove > 0) {
+          const r = await dialog(_t('לקצר את תקופת ההיסטוריה?'), pv.remove === 1 ? _t('הדפסה ישנה אחת תימחק מההיסטוריה.') + ' ' + _t('המודלים, הקבצים והטיימלפסים לא יימחקו. אי אפשר לבטל את זה, אז כדאי לייצא קודם את ההיסטוריה.') : _t`${pv.remove} הדפסות ישנות יימחקו מההיסטוריה.` + ' ' + _t('המודלים, הקבצים והטיימלפסים לא יימחקו. אי אפשר לבטל את זה, אז כדאי לייצא קודם את ההיסטוריה.'), [{ label: _t('מחק אותן'), value: 'yes', primary: true }, { label: _t('ביטול'), value: false }]);
+          if (r !== 'yes') { sel.value = String(cur); return; }
+        }
+      }
+      const res = await native.history.setRetention(months).catch(() => null);
+      if (!res || !res.ok) { sel.value = String(cur); toast(_t('השמירה נכשלה'), true); return; }
+      st.options = { ...st.options, historyMonths: months };
+      toast(res.removed ? _t`${res.removed} הדפסות ישנות הוסרו מההיסטוריה` : _t('ההגדרות נשמרו'));
+      if (res.removed) syncPrints(true);
+      return;
+    }
     if (e.target.id !== 'omwprof') return;
     const v = e.target.value.trim();
     try { await native.sync.setConfig({ options: { mwProfile: v } }); } catch (err) { toast(_t('השמירה נכשלה: ') + (err && err.message), true); return; }
@@ -890,6 +914,12 @@ async function nativeSettings() {
     if (t.closest('[data-changelib]')) {
       const info = await native.pickFolder();
       if (info) location.reload();
+      return;
+    }
+    if (t.closest('[data-histexport]')) {
+      const r = await native.history.export().catch((err) => ({ ok: false, error: err && err.message }));
+      if (r && r.ok) toast(_t`ההיסטוריה יוצאה (${r.count} הדפסות, JSON ו-CSV)`);
+      else if (r) toast(_t('הייצוא נכשל: ') + (r.error || ''), true);
       return;
     }
     if (t.closest('[data-checkupd]')) { await checkUpdate(true); draw(); return; }

@@ -45,6 +45,13 @@ contextBridge.exposeInMainWorld('shelfNative', {
     syncNow: () => ipcRenderer.invoke('sync:now'),
     openTimelapse: (rel) => ipcRenderer.invoke('sync:openTimelapse', rel),
   },
+  // the print history: decrypted by the app (the file on disk is encrypted)
+  history: {
+    read: (since) => ipcRenderer.invoke('history:read', since),
+    retentionPreview: (months) => ipcRenderer.invoke('history:retentionPreview', months),
+    setRetention: (months) => ipcRenderer.invoke('history:setRetention', months),
+    export: () => ipcRenderer.invoke('history:export'),
+  },
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   wipe: (o) => ipcRenderer.invoke('app:wipe', o),
   installUpdate: (url) => ipcRenderer.invoke('app:installUpdate', url),

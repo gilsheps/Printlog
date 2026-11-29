@@ -101,6 +101,16 @@ function fakePrinter(cred) {
   return st;
 }
 
+// the history file on disk: not plain JSON after a sync (AES-256-GCM, app/history-store.js)
+function assertEncrypted(f) {
+  const raw = fs.readFileSync(f);
+  let plain = true;
+  try { JSON.parse(raw.toString('utf8')); } catch { plain = false; }
+  assert(!plain, 'printer-sync.json is plain JSON on disk');
+  assert(raw.subarray(0, 8).toString('latin1') === 'PLHIST1\n', 'printer-sync.json lacks the encrypted-history header');
+  assert(!fs.readdirSync(path.dirname(f)).some((n) => /history-key/.test(n)), 'history key inside the library');
+}
+
 /* ---------------- app launch */
 function profile(name, cfg) {
   const home = path.join(TMP, name + '-home');
@@ -292,11 +302,13 @@ async function runLan(cred) {
         const f = path.join(lib, '.shelf', 'printer-sync.json');
         const t = Date.now();
         let sync = null;
+        // the file is encrypted at rest: read it the way the window does, through the app (history:read)
         while (Date.now() - t < 10000) {
-          try { sync = JSON.parse(fs.readFileSync(f, 'utf8')); if (sync.prints.some((p) => p.source === 'lan-live' && p.result === 'ok')) break; } catch { }
+          try { sync = (await win.evaluate(() => window.shelfNative.history.read(null))).data; if (sync.prints.some((p) => p.source === 'lan-live' && p.result === 'ok')) break; } catch { }
           await sleep(300);
         }
         assert(sync && sync.prints.some((p) => p.source === 'lan-live' && p.result === 'ok'), 'no lan-live print in printer-sync.json');
+        assertEncrypted(f);
         await win.waitForFunction(() => !/37%/.test(document.querySelector('#ppill').textContent), null, { timeout: 10000 });
         return `printer state ${sync.printers[SERIAL] && sync.printers[SERIAL].state}`;
       });
@@ -438,6 +450,22 @@ async function runCloud() {
       await nav(win, 'history');
       await win.waitForFunction(() => { const c = document.querySelector('#side [data-nav="view"][data-val="history"] .count'); return c && +c.textContent > 0; }, null, { timeout: 10000 });
       return `${await win.evaluate(() => window.__shelf.S.sync.prints.length)} prints, history count ${(await win.textContent('#side [data-nav="view"][data-val="history"] .count')).trim()}`;
+    });
+    await check('cloud: history file on disk is encrypted, not plain JSON', async () => {
+      const f = path.join(lib, '.shelf', 'printer-sync.json');
+      assertEncrypted(f);
+      assert(fs.existsSync(path.join(prof.userData, 'history-key.json')), 'no wrapped key in userData');
+      // the window never opens the file itself
+      const direct = await win.evaluate(() => window.shelfNative.fs.read('.shelf/printer-sync.json').then(() => 'read', () => 'refused'));
+      assert(direct === 'refused', 'renderer can read the history file directly');
+      return `${fs.statSync(f).size} bytes`;
+    });
+    await check('cloud: settings have the history period and Export history (existing install keeps everything)', async () => {
+      await openSettings(win);
+      await mustBeVisible(win, ['.settings #ohistkeep', '.settings [data-histexport]']);
+      const v = await win.inputValue('.settings #ohistkeep');
+      assert(v === '0', `existing install should start at "everything", got ${v}`);
+      await closeSettings(win);
     });
     await h.shot('13_cloud_history.png');
     for (const v of ['ok', 'stats']) await check(`cloud: "${v}" view renders`, async () => { const b = h.pageErrors.length; await nav(win, v); assert(h.pageErrors.length === b, h.pageErrors.slice(b).join(' | ')); });
