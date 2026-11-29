@@ -27,6 +27,10 @@ and a fake printer (a TLS MQTT broker on `127.0.0.1:8883`):
   open at login / keep running in the background, auto update, folder; `#otheme` sets `data-theme`; save writes
   `config.json`; language he -> en -> he reloads and re-renders
 - opening a model shows `#stage` with a canvas and `#dims`; Esc closes it
+- duplicates view: a copied fixture file is grouped with its original (only same-size files hashed, hash cached in
+  `library.json`), show-in-folder / move-to-trash buttons; the main process refuses hash / show / trash outside the
+  user's model files; "Move to trash" names the file, cancel keeps it, confirm moves it (to `PRINTLOG_TRASH_TEST_DIR`,
+  a temp folder, never the real trash)
 - a narrow 900x700 window keeps the desktop controls and settings
 - no `pageerror` in the renderer and no uncaught exception / unhandled rejection in the main process
 

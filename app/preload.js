@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('shelfNative', {
     write: (rel, data) => ipcRenderer.invoke('fs:write', rel, data),
     mkdir: (rel) => ipcRenderer.invoke('fs:mkdir', rel),
     remove: (rel) => ipcRenderer.invoke('fs:remove', rel),
+    hash: (rel) => ipcRenderer.invoke('fs:hash', rel),
+    reveal: (rel) => ipcRenderer.invoke('fs:reveal', rel),
+    trash: (rel) => ipcRenderer.invoke('fs:trash', rel),
   },
   gdrive: {
     status: () => ipcRenderer.invoke('gdrive:status'),

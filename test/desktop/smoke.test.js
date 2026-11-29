@@ -194,6 +194,10 @@ async function waitLibrary(win) {
 async function runLan(cred) {
   const lib = path.join(TMP, 'lan-lib');
   const how = makeFixtures(lib);
+  // a duplicate: the same bytes as כלים/קופסה.stl under another name in another folder (duplicates view)
+  fs.mkdirSync(path.join(lib, 'Copies'), { recursive: true });
+  fs.copyFileSync(path.join(lib, 'כלים', 'קופסה.stl'), path.join(lib, 'Copies', 'box copy.stl'));
+  const trashDir = path.join(TMP, 'lan-trash'); // fs:trash moves here instead of the real system trash
   const nFiles = (function walk(d) { return fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(stl|3mf)$/i.test(e.name) ? 1 : 0), 0); })(lib);
   console.log(`      fixtures: ${nFiles} model files (${how})`);
   const prof = profile('lan', { library: lib, mode: 'lan', printers: [{ serial: SERIAL, name: 'P2S', model: 'P2S', ip: '127.0.0.1', access_code: '12345678' }], options: { lang: 'he', notify: false, autoUpdate: false, openAtLogin: false, closeToTray: false } });
@@ -203,7 +207,7 @@ async function runLan(cred) {
     try { await printer.listen(); cleanups.unshift(() => printer.close()); }
     catch (e) { console.log(`      fake printer could not listen on 127.0.0.1:8883 (${e.code || e.message})`); printer = null; }
   }
-  const h = await launch('lan', prof);
+  const h = await launch('lan', prof, { PRINTLOG_TRASH_TEST_DIR: trashDir });
   const { win } = h;
   try {
     await check('launch: first window loads (1360x860)', async () => {
@@ -433,6 +437,55 @@ async function runLan(cred) {
       await win.keyboard.press('Escape');
       await win.waitForSelector('#modal #stage', { state: 'detached', timeout: 5000 }).catch(() => {});
       return t.trim();
+    });
+
+    // ---- duplicates: found by content, shown with folder buttons, "move to trash" only after a confirmation
+    await check('duplicates: same-content files grouped, hash cached, show-in-folder + trash buttons', async () => {
+      await nav(win, 'dups');
+      await win.waitForSelector('#grid .dgroup', { timeout: 15000 });
+      const rows = await win.evaluate(() => [...document.querySelectorAll('#grid .dgroup')].map((g) => [...g.querySelectorAll('[data-dpath]')].map((r) => r.dataset.dpath).sort()));
+      assert(JSON.stringify(rows) === JSON.stringify([['Copies/box copy.stl', 'כלים/קופסה.stl']]), 'groups: ' + JSON.stringify(rows));
+      await mustBeVisible(win, ['#grid .dgroup [data-dupreveal]', '#grid .dgroup [data-duptrash]', '#grid .dgroup [data-dupopen]']);
+      const want = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(lib, 'כלים', 'קופסה.stl'))).digest('hex');
+      const rec = await win.evaluate(() => window.__shelf.lib.data.files['כלים/קופסה.stl']);
+      assert(rec.hash === want && rec.hashKey === `${rec.size}-${rec.mtime}`, 'hash not cached: ' + JSON.stringify(rec));
+      // only files that share their size with another file are read (the two donuts: same size, other bytes)
+      const r = await win.evaluate(() => { const F = window.__shelf.lib.data.files; const sizes = {}; for (const x of Object.values(F)) sizes[x.size] = (sizes[x.size] || 0) + 1; return Object.entries(F).filter(([, x]) => x.hash).map(([p, x]) => [p, sizes[x.size]]); });
+      const hashed = r.map(([p]) => p);
+      assert(!r.some(([, n]) => n < 2), 'a file of a unique size was hashed: ' + hashed.join(', '));
+      await h.shot('13_duplicates.png');
+      return hashed.length + ' files hashed';
+    });
+    await check('duplicates: main process refuses hash / show / trash outside the user\'s model files', async () => {
+      const r = await win.evaluate(async () => {
+        const f = window.shelfNative.fs;
+        const out = [];
+        for (const [fn, rel] of [['hash', '.shelf/library.json'], ['reveal', '.shelf/library.json'], ['trash', '.shelf/library.json'], ['trash', '../x.stl'], ['trash', '@models/a.3mf']]) {
+          try { await f[fn](rel); out.push(`${fn} ${rel}: allowed`); } catch { }
+        }
+        return out;
+      });
+      assert(!r.length, r.join(', '));
+      assert(fs.existsSync(path.join(lib, '.shelf', 'library.json')), 'library.json gone');
+    });
+    await check('duplicates: "Move to trash" asks first naming the file; cancel keeps it, confirm moves it to the trash', async () => {
+      const copy = path.join(lib, 'Copies', 'box copy.stl');
+      const row = win.locator('#grid [data-dpath="Copies/box copy.stl"]');
+      await row.locator('[data-duptrash]').click();
+      await win.waitForSelector('.dialog .box', { timeout: 5000 });
+      const txt = await win.textContent('.dialog .box');
+      assert(txt.includes('Copies/box copy.stl'), 'dialog does not name the file: ' + txt);
+      await win.locator('.dialog .box .btn:not(.danger)').click();
+      await sleep(300);
+      assert(fs.existsSync(copy), 'file gone after cancel');
+      await row.locator('[data-duptrash]').click();
+      await win.waitForSelector('.dialog .box', { timeout: 5000 });
+      await win.locator('.dialog .box .btn.danger').click();
+      await win.waitForFunction(() => !document.querySelector('#grid .dgroup') && !window.__shelf.S.scanning, null, { timeout: 15000 });
+      assert(!fs.existsSync(copy), 'file still in the library');
+      assert(fs.existsSync(path.join(trashDir, 'box copy.stl')), 'file not in the (test) trash');
+      assert(fs.existsSync(path.join(lib, 'כלים', 'קופסה.stl')), 'the other copy was touched');
+      await nav(win, 'all');
     });
 
     // ---- a narrow desktop window
