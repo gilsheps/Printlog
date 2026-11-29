@@ -120,6 +120,17 @@ function profile(name, cfg) {
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ cfgVer: 2, ...cfg }));
   return { home, userData };
 }
+// Playwright's electronApplication.evaluate sometimes fails under machine load with
+// "Resulting promise was garbage collected" (the main-process handle is collected before the
+// result comes back). The calls here are idempotent, so retry them a few times on that error only.
+async function mainEval(app, fn, arg) {
+  for (let i = 0; ; i++) {
+    try { return await app.evaluate(fn, arg); } catch (e) {
+      if (i >= 3 || !/garbage collected|Execution context was destroyed/i.test(String(e && e.message))) throw e;
+      await sleep(250 * (i + 1));
+    }
+  }
+}
 async function launch(name, prof, extraEnv = {}) {
   const env = { ...process.env, HOME: prof.home, XDG_CONFIG_HOME: path.join(prof.home, '.config'), PRINTLOG_TEST_USERDATA: prof.userData, PRINTLOG_STUDIO_DRYRUN: '1', ...extraEnv };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -135,18 +146,19 @@ async function launch(name, prof, extraEnv = {}) {
   };
   proc.stdout.on('data', onOut);
   proc.stderr.on('data', onOut);
-  // catch main-process exceptions from here on (registered in the main process)
-  await app.evaluate(() => {
+  const win = await app.firstWindow({ timeout: 30000 });
+  // catch main-process exceptions from here on (registered in the main process, once even on retry)
+  await mainEval(app, () => {
+    if (global.__testErrors) return;
     global.__testErrors = [];
     process.on('uncaughtException', (e) => global.__testErrors.push('uncaughtException: ' + (e && e.stack || e)));
     process.on('unhandledRejection', (e) => global.__testErrors.push('unhandledRejection: ' + (e && e.stack || e)));
   });
-  const win = await app.firstWindow({ timeout: 30000 });
   h.win = win;
   win.on('pageerror', (e) => { h.pageErrors.push(e.message); console.log(`      [${name}] pageerror: ${e.message}`); });
   win.on('console', (m) => { if (m.type() === 'error') h.consoleErrors.push(m.text().slice(0, 300)); });
   h.size = async (w, hgt) => {
-    await app.evaluate(({ BrowserWindow }, [w, hgt]) => { const b = BrowserWindow.getAllWindows()[0]; b.setContentSize(w, hgt); }, [w, hgt]);
+    await mainEval(app, ({ BrowserWindow }, [w, hgt]) => { const b = BrowserWindow.getAllWindows()[0]; if (b) b.setContentSize(w, hgt); return !!b; }, [w, hgt]);
     const ok = await win.waitForFunction(([w, hgt]) => window.innerWidth === w && window.innerHeight === hgt, [w, hgt], { timeout: 3000 }).then(() => true, () => false);
     if (!ok) {
       // the screen is smaller than the window (e.g. a 1440x900 laptop): emulate the viewport instead
@@ -157,7 +169,9 @@ async function launch(name, prof, extraEnv = {}) {
     }
   };
   h.shot = (f) => win.screenshot({ path: path.join(SHOTS, f) }).catch((e) => console.log('      screenshot failed', f, e.message));
-  h.mainExceptions = async () => [...h.mainErrors, ...(await app.evaluate(() => global.__testErrors || []).catch(() => []))];
+  // scroll a (dialog) element into view first: settings sections far down the dialog are not in the plain shot
+  h.shotAt = async (sel, f) => { await win.locator(sel).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {}); await sleep(150); await h.shot(f); };
+  h.mainExceptions = async () => [...h.mainErrors, ...(await mainEval(app, () => global.__testErrors || []).catch(() => []))];
   h.close = async () => {
     await Promise.race([app.close().catch(() => {}), sleep(8000)]);
     try { if (proc.exitCode == null) proc.kill('SIGKILL'); } catch { }
@@ -363,6 +377,11 @@ async function runLan(cred) {
       const f = path.join(prof.userData, 'mcp.json');
       await win.check('.settings #omcp');
       await win.waitForSelector('.settings [data-mcpcopy]', { timeout: 5000 });
+      await h.shotAt('.settings [data-mcpcopy]', '07b_settings_claude_on.png');
+      await win.selectOption('.settings #otheme', 'dark');
+      await h.shotAt('.settings #ohistkeep', '07c_settings_history_dark.png');
+      await h.shotAt('.settings [data-mcpcopy]', '07d_settings_claude_on_dark.png');
+      await win.selectOption('.settings #otheme', '');
       const m = JSON.parse(fs.readFileSync(f, 'utf8'));
       assert(m.enabled === true && path.resolve(m.library) === path.resolve(lib), JSON.stringify(m));
       assert(Object.keys(m).sort().join() === 'enabled,history,library', 'mcp.json holds more than the library and the copy path: ' + Object.keys(m));
@@ -371,10 +390,10 @@ async function runLan(cred) {
       const hc = JSON.parse(fs.readFileSync(m.history, 'utf8'));
       assert(Array.isArray(hc.prints) && !/"token"|access_code/.test(JSON.stringify(hc)), 'history copy is wrong or carries a secret');
       if (process.platform !== 'win32') assert((fs.statSync(m.history).mode & 0o077) === 0, 'history copy is readable by others');
-      await h.app.evaluate(({ clipboard }) => clipboard.writeText(''));
+      await mainEval(h.app, ({ clipboard }) => clipboard.writeText(''));
       await win.click('.settings [data-mcpcopy]');
       await win.waitForSelector('.toast', { timeout: 5000 });
-      const txt = await h.app.evaluate(({ clipboard }) => clipboard.readText());
+      const txt = await mainEval(h.app, ({ clipboard }) => clipboard.readText());
       const s = JSON.parse(txt).mcpServers.printlog;
       assert(s.env.ELECTRON_RUN_AS_NODE === '1' && /mcp-server\.js$/.test(s.args[0]) && fs.existsSync(s.args[0]), txt);
       assert(!/token|access_code|12345678/i.test(txt), 'setup text carries a secret');
@@ -407,7 +426,7 @@ async function runLan(cred) {
         assert(r.lang === to && r.dir === (to === 'en' ? 'ltr' : 'rtl'), `html lang/dir ${r.lang}/${r.dir}`);
         await win.waitForSelector('#grid > *', { timeout: 10000 });
         assert(h.pageErrors.length === before, 'pageerror: ' + h.pageErrors.slice(before).join(' | '));
-        if (to === 'en') { await openSettings(win); await h.shot('08_settings_en.png'); await closeSettings(win); }
+        if (to === 'en') { await openSettings(win); await h.shot('08_settings_en.png'); await h.shotAt('.settings #ohistkeep', '08b_settings_en_history.png'); await h.shotAt('.settings .mcp-sec', '08c_settings_en_claude.png'); await closeSettings(win); }
       });
     }
 
@@ -435,6 +454,7 @@ async function runLan(cred) {
       await win.click(`#grid .card[data-id="${id}"]`);
       await win.waitForSelector('#modal #info [data-tab="prints"]', { timeout: 5000 });
       await win.click('#modal #info [data-tab="prints"]');
+      await h.shotAt('#modal #info [data-studio]', '09b_model_prints_studio.png');
       await win.click('#modal #info [data-studio]');
       await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /Bambu Studio/.test(t.textContent) && /\.3mf/.test(t.textContent)), null, { timeout: 5000 });
       const t = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => /Bambu Studio/.test(x)));
@@ -504,6 +524,8 @@ async function runLan(cred) {
       await openSettings(win);
       await mustBeVisible(win, ['.settings .dhead [data-close]', '.settings .seg.modes', '.settings #ologin', '.settings #otray', '.settings .alert-opts', '.settings [data-changelib]']);
       await h.shot('11_narrow_settings.png');
+      await h.shotAt('.settings #ohistkeep', '11b_narrow_settings_history.png');
+      await h.shotAt('.settings .mcp-sec', '11c_narrow_settings_claude.png');
       await closeSettings(win);
       await nav(win, 'stats');
       await h.shot('12_narrow_stats.png');
@@ -572,6 +594,7 @@ async function runCloud() {
       await mustBeVisible(win, ['.settings #ohistkeep', '.settings [data-histexport]']);
       const v = await win.inputValue('.settings #ohistkeep');
       assert(v === '0', `existing install should start at "everything", got ${v}`);
+      await h.shotAt('.settings #ohistkeep', '13b_cloud_settings_history.png');
       await closeSettings(win);
     });
     await h.shot('13_cloud_history.png');
@@ -618,6 +641,7 @@ async function runCloud() {
       if (!key) return 'every print has a file: skipped';
       await win.click(`#grid .card[data-item="${key}"] .body`);
       await win.waitForSelector('.dialog .item-box [data-studio]', { timeout: 5000 });
+      await h.shot('18_print_dialog.png');
       await win.click('.dialog .item-box [data-studio]');
       await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /Bambu Studio/.test(t.textContent)), null, { timeout: 5000 });
       const t = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => /Bambu Studio/.test(x)));
@@ -644,7 +668,7 @@ async function runCloud() {
     });
     await check('cloud: MakerWorld refusing (403) offers the profile page, not an internet error', async () => {
       // the real API is not called in tests: answer mw:mine the way makerworld.mine does when Cloudflare says 403
-      await h.app.evaluate(({ ipcMain }) => {
+      await mainEval(h.app, ({ ipcMain }) => {
         ipcMain.removeHandler('mw:mine');
         ipcMain.handle('mw:mine', () => ({ ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/u/1000001' }));
       });
