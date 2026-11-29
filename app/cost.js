@@ -21,14 +21,16 @@ const normColor = (c) => {
 // Price (₪/kg) for one filament. Bambu print data has no brand, so matching is
 // by type + color only; brand is a user label for telling same-color spools
 // apart. Prefers an exact type+color entry, then a color-less "type-wide" entry.
-// Returns { pricePerKg, entry } or null.
+// Returns { pricePerKg, entry, exact } or null. exact = false: the type-wide price, an average for
+// every color of that type, so a cost built on it is an estimate.
 function priceFor(fil, prices) {
   const t = normType(fil && fil.type);
   const c = normColor(fil && fil.color);
   const list = Array.isArray(prices) ? prices : [];
   let best = c && list.find((p) => normType(p.type) === t && normColor(p.color) === c);
+  const exact = !!best;
   if (!best) best = list.find((p) => normType(p.type) === t && !normColor(p.color));
-  return best ? { pricePerKg: perKg(best), entry: best } : null;
+  return best ? { pricePerKg: perKg(best), entry: best, exact } : null;
 }
 
 // ₪/kg of a price entry: entered per kg, or as a spool price + spool weight (grams)
@@ -61,23 +63,25 @@ function powerCost(minutes, electricity) {
   return kwh * (+e.pricePerKwh || 0);
 }
 
-// { filamentCost, powerCost, total, unpriced: [{type,color,grams}] } for one print.
-// A failed print still has a real cost (wasted filament + power).
+// { filamentCost, powerCost, total, unpriced: [{type,color,grams}], noData, estimated } for one print.
+// A failed print still has a real cost (wasted filament + power). Only the user's own prices are used:
+// never a price stored in the print's file (a 3MF's filament_cost is a profile price, not the user's).
+// estimated: part of the filament was priced with a type-wide (average) price, not its own color's.
 function costOfPrint(print, settings) {
   const s = settings || {};
   const fils = filsOf(print);
-  let filamentCost = 0;
+  let filamentCost = 0, estimated = false;
   const unpriced = [];
   for (const f of fils) {
     const grams = +f.grams || 0;
     const m = priceFor(f, s.filamentPrices);
-    if (m) filamentCost += (grams / 1000) * m.pricePerKg;
+    if (m) { filamentCost += (grams / 1000) * m.pricePerKg; if (!m.exact && grams > 0) estimated = true; }
     else if (grams > 0) unpriced.push({ type: normType(f.type), color: normColor(f.color), grams });
   }
   const power = powerCost(print && print.minutes, s.electricity);
   // no weight at all: the filament cost is unknown, not zero
   const noData = !gramsOf(print);
-  return { filamentCost: round2(filamentCost), powerCost: round2(power), total: round2(filamentCost + power), unpriced, noData };
+  return { filamentCost: round2(filamentCost), powerCost: round2(power), total: round2(filamentCost + power), unpriced, noData, estimated };
 }
 
 const monthKey = (iso) => {
@@ -93,7 +97,7 @@ function summarize(prints, settings, filter) {
     count: 0, ok: 0, fail: 0, successRate: 0, grams: 0, minutes: 0,
     total: 0, filamentCost: 0, powerCost: 0, wasted: 0,
     byType: {}, byColor: {}, byMonth: {}, unpriced: {},
-    noData: 0, rateByType: {},
+    noData: 0, estimated: 0, rateByType: {},
   };
   let total = 0, fCost = 0, pCost = 0, wasted = 0, grams = 0;
   for (const p of list) {
@@ -106,6 +110,7 @@ function summarize(prints, settings, filter) {
     total += c.total; fCost += c.filamentCost; pCost += c.powerCost;
     if (failed) wasted += c.total;
     if (c.noData) out.noData++;
+    if (c.estimated) out.estimated++;
     // success rate per filament type: each print counts once for every type it used
     const types = new Set(filsOf(p).map((f) => normType(f.type)).filter(Boolean));
     for (const t of types) { const r = (out.rateByType[t] = out.rateByType[t] || { count: 0, ok: 0, rate: 0 }); r.count++; if (!failed) r.ok++; }

@@ -125,3 +125,22 @@ console.log('cost ok');
   // minutes without real start/end are Bambu's estimate: not a timing sample
   assert.strictEqual(timeAccuracy([{ result: 'ok', estMinutes: 100, minutes: 100 }]).count, 0, 'no start/end → skipped');
 }
+
+// --- estimated: priced with a type-wide (average) price instead of the filament's own color ---
+{
+  const exact = costOfPrint({ result: 'ok', minutes: 0, filaments: [{ type: 'PLA', color: '#1F77B4', grams: 100 }] }, settings);
+  assert.strictEqual(exact.estimated, false, 'own color price: not an estimate');
+  const avg = costOfPrint({ result: 'ok', minutes: 0, filaments: [{ type: 'PETG', color: '#123456', grams: 100 }] }, settings);
+  assert.strictEqual(avg.estimated, true, 'type-wide price: estimated');
+  assert.strictEqual(avg.filamentCost, 9.5);
+  const mixed = costOfPrint({ result: 'ok', minutes: 0, filaments: [{ type: 'PLA', color: '#1F77B4', grams: 50 }, { type: 'PETG', color: '#000000', grams: 50 }] }, settings);
+  assert.strictEqual(mixed.estimated, true, 'part of it type-wide');
+  assert.strictEqual(priceFor({ type: 'PLA', color: '#1F77B4' }, prices).exact, true);
+  assert.strictEqual(priceFor({ type: 'PETG', color: '#1F77B4' }, prices).exact, false);
+  const s = summarize([{ result: 'ok', filaments: [{ type: 'PETG', color: '#111111', grams: 10 }] }, { result: 'ok', filaments: [{ type: 'PLA', color: '#FFFFFF', grams: 10 }] }], settings);
+  assert.strictEqual(s.estimated, 1, 'one print priced by type');
+  // a price stored in the print's file is never used: only the user's settings
+  const filePrice = costOfPrint({ result: 'ok', filaments: [{ type: 'ABS', color: '#000000', grams: 100, cost: 500, filament_cost: 500 }] }, settings);
+  assert.strictEqual(filePrice.filamentCost, 0);
+  assert.strictEqual(filePrice.unpriced.length, 1);
+}

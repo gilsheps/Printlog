@@ -1,0 +1,16 @@
+{
+  "bbox_all": [
+    93.97768,
+    119.38851000000001,
+    181.67443,
+    232.03208
+  ],
+  "bed_type": "textured_plate",
+  "filament_colors": [],
+  "filament_ids": [],
+  "first_extruder": 2,
+  "first_layer_time": 110.43942260742188,
+  "is_seq_print": false,
+  "nozzle_diameter": 0.4000000059604645,
+  "version": 2
+}

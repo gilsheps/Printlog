@@ -25,6 +25,7 @@ function trimForPhone(box) {
 }
 import { renderStats, costSettings, hasPrices, money, printCostText } from './stats.js';
 import { costOfPrint } from '../app/cost.js';
+import { printSlice, failVsSuccess, bedName } from './slice.js';
 
 /* ================= helpers ================= */
 const $ = (s, el = document) => el.querySelector(s);
@@ -1085,7 +1086,7 @@ async function makeThumb(path) {
     if (kind !== 'stl') {
       const meta = read3MFMeta(buf);
       if (meta && !meta.error) {
-        rec.meta = { title: meta.title || '', designer: meta.designer || '', description: meta.description || '', license: meta.license || '', print: meta.print || null, plates: meta.plates || [] };
+        rec.meta = { title: meta.title || '', designer: meta.designer || '', description: meta.description || '', license: meta.license || '', print: meta.print || null, plates: meta.plates || [], slice: meta.slice || null };
         if (meta.thumbPng && meta.thumbPng.length > 200) {
           await lib.writeThumb(path, new Blob([meta.thumbPng], { type: 'image/png' }));
           wrote = true;
@@ -1801,8 +1802,9 @@ async function itemDialog(it) {
       </dl>
     </div>
     ${mw || studioBtn() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}${studioBtn()}</div>` : ''}
+    <div data-cmp>${compareHTML(it.runs, null)}</div>
     <div class="section-title">כל ההדפסות</div>
-    ${it.runs.map((r) => `<div class="print-item"><div class="ph"><span class="pill ${r.result}">${RESULT[r.result] || r.result}</span><span class="when">${when(r.t)}</span>${r.minutes ? `<span style="color:var(--ink3);font-size:12.5px">${fmtDur(r.minutes * 60)}</span>` : ''}${tlRowBtn(r.entry && r.entry.timelapse)}</div>${r.title && r.title !== it.name ? `<div class="meta">${esc(r.title)}</div>` : ''}</div>`).join('')}
+    <div data-runs>${itemRunsHTML(it)}</div>
   </div>`;
   d.addEventListener('click', async (e) => {
     if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
@@ -1827,7 +1829,17 @@ async function itemDialog(it) {
     }
   });
   document.body.appendChild(d);
+  ensureSlices(it.runs.map((r) => slicedPath(r.entry)), () => {
+    if (!d.isConnected) return;
+    const c = $('[data-cmp]', d), rr = $('[data-runs]', d);
+    if (c) c.innerHTML = compareHTML(it.runs, null);
+    if (rr) rr.innerHTML = itemRunsHTML(it);
+  });
   if (cloudEnt) fetchCloudModel(it, cloudEnt, d);
+}
+function itemRunsHTML(it) {
+  const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  return it.runs.map((r) => `<div class="print-item"><div class="ph"><span class="pill ${r.result}">${RESULT[r.result] || r.result}</span><span class="when">${when(r.t)}</span>${r.minutes ? `<span style="color:var(--ink3);font-size:12.5px">${fmtDur(r.minutes * 60)}</span>` : ''}${tlRowBtn(r.entry && r.entry.timelapse)}</div>${r.title && r.title !== it.name ? `<div class="meta">${esc(r.title)}</div>` : ''}${sliceDetails(r.entry, null)}</div>`).join('');
 }
 
 async function fetchCloudModel(it, ent, d) {
@@ -2048,7 +2060,92 @@ function costRow(r) {
   const fmt = (v) => money(v, 2, st.currency);
   if (c.noData) return _t`<dt>עלות</dt><dd>${c.total ? fmt(c.total) + ' ' : ''}<span style="color:var(--ink3)">(${c.total ? _t('ללא נתוני משקל — רק חשמל') : _t('ללא נתוני משקל')})</span></dd>`;
   if (!c.total) return '';
-  return _t`<dt>עלות</dt><dd>${fmt(c.total)} <span style="color:var(--ink3)">(${fmt(c.filamentCost)} פילמנט · ${fmt(c.powerCost)} חשמל)</span>${c.unpriced.length ? ' <span class="badge" title="' + esc(_t('לחלק מהפילמנט אין מחיר')) + '">' + _t('חלקי') + '</span>' : ''}</dd>`;
+  return _t`<dt>עלות</dt><dd>${fmt(c.total)} <span style="color:var(--ink3)">(${fmt(c.filamentCost)} פילמנט · ${fmt(c.powerCost)} חשמל)</span>${c.unpriced.length ? ' <span class="badge" title="' + esc(_t('לחלק מהפילמנט אין מחיר')) + '">' + _t('חלקי') + '</span>' : c.estimated ? ' <span class="badge" title="' + esc(_t('חלק מהפילמנט תומחר לפי מחיר כללי לסוג, לא לפי הצבע שלו')) + '">' + _t('משוער') + '</span>' : ''}</dd>`;
+}
+
+/* ---------- slice data of a print (src/slice.js) ----------
+   Best source first: the .gcode.3mf the printer was sent (when downloaded), then Bambu's cloud record.
+   The model's project / MakerWorld file is shown apart, as "profile", never as what was printed. */
+const syncEntry = (key) => (key ? ((S.sync && S.sync.prints) || []).find((e) => e && (e.key === key || (e.aliasKeys || []).includes(key))) || null : null);
+const fileSlice = (path) => (path && lib.data.files[path] && lib.data.files[path].meta && lib.data.files[path].meta.slice) || null;
+const slicedPath = (e) => (e && e.modelFile && /\.gcode\.3mf$/i.test(e.modelFile) ? e.modelFile : '');
+function runSlice(e, m) {
+  const sp = slicedPath(e);
+  const prof = m ? M.cur(m).path : '';
+  return printSlice(e || {}, { sliced: fileSlice(sp), profile: prof && prof !== sp && fileKind(prof) !== 'stl' ? fileSlice(prof) : null });
+}
+// files read before the app kept slice data: read once when their print is opened (never in the background)
+const sliceTried = new Set();
+async function ensureSlices(paths, redraw) {
+  let changed = false;
+  for (const p of new Set(paths.filter(Boolean))) {
+    const rec = lib.data.files[p];
+    if (!rec || !rec.meta || 'slice' in rec.meta || fileKind(p) === 'stl' || isArchived(p) || sliceTried.has(p)) continue;
+    sliceTried.add(p);
+    try {
+      const meta = read3MFMeta(await (await lib.getFile(p)).arrayBuffer());
+      if (meta && !meta.error) { rec.meta = { ...rec.meta, slice: meta.slice || null }; changed = true; }
+    } catch (err) { console.warn('slice data', p, err); }
+  }
+  if (changed) { lib.save(); redraw(); }
+}
+const sliceLabels = () => ({ printer: _t('מדפסת'), nozzles: _t('קוטר נחיר'), layer: _t('גובה שכבה'), infill: _t('מילוי'), infillPattern: _t('דפוס מילוי'), walls: _t('קירות'), supports: _t('תמיכות'), supportType: _t('סוג תמיכות'), bed: _t('פלטה'), nozzleTemp: _t('טמפרטורת נחיר'), bedTemp: _t('טמפרטורת מגש'), filaments: _t('פילמנט'), estMin: _t('זמן משוער'), grams: _t('משקל') });
+const sliceSource = (src) => ({ sliced: _t('מהקובץ הפרוס שנשלח למדפסת'), cloud: _t('מרשומת ההדפסה ב-Bambu') }[src] || '');
+function sliceVal(k, v, d) {
+  if (k === 'filaments') return v.map((f) => `<span class="fil">${f.color ? `<span class="swatch" style="background:${esc(f.color)}"></span>` : ''}<span>${esc(f.type || '?')}</span>${f.grams ? `<span class="ltr" style="color:var(--ink3)">${+(+f.grams).toFixed(1)}g</span>` : ''}${f.purgeGrams != null ? _t`<span class="ltr" style="color:var(--ink3)">(ניקוי ${+(+f.purgeGrams).toFixed(1)}g)</span>` : ''}${f.nozzle ? _t`<span class="badge">נחיר ${f.nozzle}</span>` : ''}</span>`).join('');
+  if (k === 'nozzles') return `<span class="ltr">${v.map((n) => esc(n) + ' mm').join(' · ')}</span>`;
+  if (k === 'layer') return `<span class="ltr">${esc(v)} mm</span>`;
+  if (k === 'supports') return v ? _t('כן') + (d && d.supportType ? ` <span class="ltr" style="color:var(--ink3)">${esc(d.supportType)}</span>` : '') : _t('לא');
+  if (k === 'bed') return esc(bedName(v));
+  if (k === 'nozzleTemp' || k === 'bedTemp') return `<span class="ltr">${esc(v)}°</span>`;
+  if (k === 'estMin') return fmtDur(v * 60);
+  if (k === 'grams') return `<span class="ltr">${+(+v).toFixed(1)} g</span>`;
+  return `<span class="ltr">${esc(v)}</span>`;
+}
+const SLICE_ROWS = ['printer', 'nozzles', 'layer', 'infill', 'infillPattern', 'walls', 'supports', 'bed', 'nozzleTemp', 'bedTemp', 'filaments', 'grams'];
+function sliceRows(vals) {
+  const L = sliceLabels();
+  return SLICE_ROWS.filter((k) => vals[k] != null && vals[k] !== '' && !(Array.isArray(vals[k]) && !vals[k].length)).map((k) => `<dt>${L[k]}</dt><dd>${sliceVal(k, vals[k], vals)}</dd>`).join('');
+}
+// estimated vs actual time of one print
+function estVsActual(ps) {
+  if (!ps.estMin) return '';
+  if (!ps.actualMin) return _t`<dt>זמן משוער</dt><dd>${fmtDur(ps.estMin * 60)}</dd>`;
+  const pct = Math.round(((ps.actualMin - ps.estMin) / ps.estMin) * 100);
+  return _t`<dt>זמן</dt><dd>משוער ${fmtDur(ps.estMin * 60)} · בפועל ${fmtDur(ps.actualMin * 60)} <span class="ltr" style="color:var(--ink3)">(${pct > 0 ? '+' : ''}${pct}%)</span></dd>`;
+}
+// the slice data of one print run, folded (print details)
+function sliceDetails(e, m) {
+  if (!e) return '';
+  const ps = runSlice(e, m);
+  const thumb = ps.values.thumb && lib.thumbURLs.get(slicedPath(e) + (ps.plate ? '#' + ps.plate : '')) || (ps.source === 'sliced' && lib.thumbURLs.get(slicedPath(e)));
+  const body = ps.source === 'none' ? _t('<div class="hint">אין נתוני פריסה להדפסה הזו</div>')
+    : `${thumb ? `<img class="slice-thumb" src="${thumb}" alt="">` : ''}<dl class="kv">${sliceRows(ps.values)}${estVsActual(ps)}</dl>
+      <div class="hint">${esc(sliceSource(ps.source))}${ps.source === 'cloud' ? _t(' · בלי הקובץ הפרוס: גובה שכבה, מילוי ותמיכות לא ידועים') : ''}</div>`;
+  const prof = ps.profile && ps.source !== 'sliced' ? sliceRows(ps.profile) : '';
+  return _t`<details class="slice-d"><summary>נתוני פריסה${ps.source !== 'none' ? ` · ${esc(sliceSource(ps.source))}` : ''}</summary>${body}
+    ${prof ? _t`<details class="slice-d slice-prof"><summary>הגדרות הפרופיל בקובץ המודל (לא בהכרח מה שהודפס)</summary><dl class="kv">${prof}</dl></details>` : ''}</details>`;
+}
+// failed vs successful print of the same design: the settings that differ (shown as they are, no advice)
+function compareHTML(runs, m) {
+  const groups = new Map();
+  for (const r of runs) {
+    if (!r.entry) continue;
+    const pl = +r.plate || +r.entry.plate || 0;
+    if (!groups.has(pl)) groups.set(pl, []);
+    groups.get(pl).push({ result: r.result, t: r.t, plate: pl, slice: runSlice(r.entry, m) });
+  }
+  let c = null;
+  for (const list of groups.values()) { const x = failVsSuccess(list); if (x && (!c || x.fail.t > c.fail.t)) c = x; }
+  if (!c) return '';
+  const L = sliceLabels();
+  const day = (t) => { try { return new Date(t).toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; } };
+  const cloudOnly = c.fail.slice.source === 'cloud' || c.ok.slice.source === 'cloud';
+  const head = `<div class="hint" style="margin:0 0 6px">${groups.size > 1 && c.fail.plate ? _t`פלטה ${c.fail.plate} · ` : ''}${RESULT[c.fail.result]} <bdi>${day(c.fail.t)}</bdi> ↔ ${RESULT.ok} <bdi>${day(c.ok.t)}</bdi></div>`;
+  const body = !c.compared ? _t('<div class="hint">אין מספיק נתוני פריסה כדי להשוות בין ההדפסות</div>')
+    : !c.rows.length ? _t('<div class="hint">כל ההגדרות הידועות זהות בשתי ההדפסות</div>')
+    : _t`<table class="slice-cmp"><thead><tr><th></th><th>${RESULT[c.fail.result]}</th><th>הצליחה</th></tr></thead><tbody>${c.rows.map((r) => `<tr><th>${L[r.field]}</th><td>${sliceVal(r.field, r.a, c.fail.slice.values)}</td><td>${sliceVal(r.field, r.b, c.ok.slice.values)}</td></tr>`).join('')}</tbody></table>`;
+  return _t`<div class="section-title">מה שונה בין הדפסה שנכשלה להדפסה שהצליחה</div>${head}${body}${cloudOnly && c.compared ? _t('<div class="hint">חלק מהנתונים מרשומת Bambu בלבד (בלי הקובץ הפרוס), אז לא כל ההגדרות ידועות</div>') : ''}`;
 }
 
 function renderGrid() {
@@ -2516,9 +2613,14 @@ function printsTab(m) {
   const sym = { ok: '✓', partial: '◐', fail: '✗' };
   const ents = modelEntries(m);
   const tlOf = (p) => { if (!p.key) return ''; const e = ents.find((x) => x.key === p.key || (x.aliasKeys || []).includes(p.key)); return (e && e.timelapse) || ''; };
+  // runs from Bambu with the user's own result on top, for the slice data and the fail/success comparison
+  const runs = list.filter((p) => p.key).map((p) => ({ result: p.result, t: Date.parse(p.at || p.date || '') || 0, plate: +p.plateNo || 0, entry: syncEntry(p.key) })).filter((r) => r.entry);
+  const paths = runs.map((r) => slicedPath(r.entry)).concat(M.cur(m).path);
+  queueMicrotask(() => ensureSlices(paths, () => { if (S.open === m.id && S.tab === 'prints' && !S.printForm) renderInfo(); }));
   return `
     ${plates.length > 1 ? `<div class="plate-sum">${plates.map((p) => _t`<span class="pchip ${pst[p.id] || 'none'}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''} <b>${sym[pst[p.id]] || '–'}</b></span>`).join('')}</div>` : ''}
     ${S.printForm ? printFormHTML(m) : _t`<button class="btn primary" id="newprint" style="margin-bottom:14px">${I.plus}רשום הדפסה</button>` + mwBtn(mwDesignId(modelEntries(m)), 'margin-bottom:14px;margin-inline-start:8px', 'btn') + studioBtn('btn', 'margin-bottom:14px;margin-inline-start:8px')}
+    ${S.printForm ? '' : compareHTML(runs, m)}
     ${list.length ? list.map((p) => _t`
       <div class="print-item">
         <div class="ph"><span class="pill ${p.result}">${RESULT[p.result]}</span><span class="when">${fmtDate(p.date)}</span>${p.plateNo ? _t`<span class="badge accent">פלטה ${esc(p.plateNo)}</span>` : ''}${m.versions.length > 1 && p.versionPath ? `<span class="badge">${verName(p.versionPath)}</span>` : ''}${(p.source ? `<span class="badge" title="${esc(p.printer || '')}">${p.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')}</span>` : '') + tlRowBtn(tlOf(p))}
@@ -2530,6 +2632,7 @@ function printsTab(m) {
           ${p.minutes ? `<span>${fmtDur(p.minutes * 60)}</span>` : ''}${p.grams ? `<span class="ltr">${esc(p.grams)} g</span>` : ''}
         </div>
         ${p.notes ? `<div class="pn">${esc(p.notes)}</div>` : ''}
+        ${p.key ? sliceDetails(syncEntry(p.key), m) : ''}
       </div>`).join('') : (S.printForm ? '' : _t('<div class="hint">עוד לא נרשמו הדפסות. אחרי כל הדפסה רושמים אם הצליחה, ובפעם הבאה יודעים בדיוק עם אילו הגדרות זה עבד.</div>'))}`;
 }
 
