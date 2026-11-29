@@ -13,11 +13,13 @@ const HEADERS = {
 const reg = (r) => (r === 'china' ? 'china' : 'global');
 
 // Profile text -> uid string ('1216818915'), { custom: 'handle' } for a handle we can't turn into a uid, or null.
-// Accepts a profile URL (any trailing path), '@user_<n>', 'user_<n>' or bare digits.
+// Accepts a profile URL (any trailing path, /@handle or /u/<uid>), '@user_<n>', 'user_<n>' or bare digits.
 function parseProfile(str) {
   const s = String(str || '').trim();
   if (!s) return null;
   if (/^\d+$/.test(s)) return s;
+  const u0 = /^(?:https?:\/\/)?(?:www\.)?makerworld\.com(?:\.cn)?\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?u\/(\d+)(?:[/?#]|$)/i.exec(s);
+  if (u0) return u0[1]; // the /u/<uid> link (what the profile button opens)
   let h = s;
   const m = /^(?:https?:\/\/)?(?:www\.)?makerworld\.com(?:\.cn)?\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?@([^/?#\s]+)/i.exec(s);
   if (m) h = m[1];
@@ -60,9 +62,10 @@ async function whoAmI(cfg, { fetchImpl } = {}) {
 }
 
 const modelUrl = (id, slug, region) => `${SITE[reg(region)]}/models/${id}${slug ? '-' + slug : ''}`;
-const profileUrl = (uid, region) => `${SITE[reg(region)]}/@user_${uid}`;
-// The profile page to open. @user_<uid> is a 404 once a user picked a handle (makerworld.com/en/@3dsheps), and
-// neither the API nor the account tells us the handle, so a profile the user pasted in settings wins.
+// /u/<uid> redirects to the profile page whatever the handle is (/@3dsheps, /@user_<uid>); /@user_<uid> itself is a
+// 404 once a user picked a handle.
+const profileUrl = (uid, region) => `${SITE[reg(region)]}/u/${uid}`;
+// The profile page to open: a handle the user pasted in settings, else the uid's page.
 function profileLink(cfg, who) {
   const s = String((cfg && cfg.options && cfg.options.mwProfile) || '').trim();
   const p = parseProfile(s);

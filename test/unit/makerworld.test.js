@@ -4,6 +4,7 @@ const mw = require('../../app/makerworld.js');
 // parseProfile
 assert.strictEqual(mw.parseProfile('https://makerworld.com/en/@user_1216818915/upload'), '1216818915');
 assert.strictEqual(mw.parseProfile('https://makerworld.com/en/@user_1216818915'), '1216818915');
+assert.strictEqual(mw.parseProfile('https://makerworld.com/en/u/1216818915'), '1216818915'); // the /u/<uid> link the app opens
 assert.strictEqual(mw.parseProfile('makerworld.com.cn/zh/@user_42'), '42');
 assert.strictEqual(mw.parseProfile('@user_1216818915'), '1216818915');
 assert.strictEqual(mw.parseProfile('user_77'), '77');
@@ -79,22 +80,22 @@ const fakeFetch = (total, status = 200) => async (url) => {
   calls.length = 0;
   const m = await mw.mine(c, { fetchImpl: fakeFetch(2) });
   assert.strictEqual(m.ok, true);
-  assert.deepStrictEqual([m.uid, m.source, m.region, m.total, m.designs.length, m.profileUrl], ['7', 'profile', 'global', 2, 2, 'https://makerworld.com/en/@user_7']);
+  assert.deepStrictEqual([m.uid, m.source, m.region, m.total, m.designs.length, m.profileUrl], ['7', 'profile', 'global', 2, 2, 'https://makerworld.com/en/u/7']);
   await mw.mine(c, { fetchImpl: fakeFetch(2) });
   assert.strictEqual(calls.length, 1, 'second call served from cache');
   await mw.mine(c, { refresh: true, fetchImpl: fakeFetch(2) });
   assert.strictEqual(calls.length, 2, 'refresh skips the cache');
   // a refused or failed call still says where the profile is, so the UI can open it in the browser
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_8' } }, { fetchImpl: fakeFetch(1, 503) }), { ok: false, code: 'http', status: 503, profileUrl: 'https://makerworld.com/en/@user_8' });
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_77' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@user_77' });
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_9' } }, { fetchImpl: async () => { throw new Error('ECONNRESET'); } }), { ok: false, code: 'network', profileUrl: 'https://makerworld.com/en/@user_9' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_8' } }, { fetchImpl: fakeFetch(1, 503) }), { ok: false, code: 'http', status: 503, profileUrl: 'https://makerworld.com/en/u/8' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_77' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/u/77' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_9' } }, { fetchImpl: async () => { throw new Error('ECONNRESET'); } }), { ok: false, code: 'network', profileUrl: 'https://makerworld.com/en/u/9' });
   // the profile button: a pasted handle wins over @user_<uid>, which is a 404 for users who picked a handle
   const who = { uid: '5', region: 'global' };
-  assert.strictEqual(mw.profileLink({ options: {} }, who), 'https://makerworld.com/en/@user_5');
+  assert.strictEqual(mw.profileLink({ options: {} }, who), 'https://makerworld.com/en/u/5');
   assert.strictEqual(mw.profileLink({ options: { mwProfile: 'https://makerworld.com/en/@3dsheps/upload' } }, who), 'https://makerworld.com/en/@3dsheps');
   assert.strictEqual(mw.profileLink({ options: { mwProfile: 'https://makerworld.com.cn/zh/@abc' } }, who), 'https://makerworld.com.cn/zh/@abc');
-  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'user_42' } }, who), 'https://makerworld.com/en/@user_42');
-  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'not a link' } }, who), 'https://makerworld.com/en/@user_5');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'user_42' } }, who), 'https://makerworld.com/en/u/42');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'not a link' } }, who), 'https://makerworld.com/en/u/5');
   assert.deepStrictEqual(await mw.mine({ cloud: { token: 't', user: 'u_66', region: 'global' }, options: { mwProfile: '@maker' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@maker' });
   assert.deepStrictEqual(await mw.mine({}), { ok: false, code: 'no-user' });
   assert.deepStrictEqual(await mw.mine({ options: { mwProfile: '@gilsheps' } }), { ok: false, code: 'custom-handle', profileUrl: 'https://makerworld.com/en/@gilsheps' });

@@ -463,10 +463,10 @@ async function runCloud() {
       // the real API is not called in tests: answer mw:mine the way makerworld.mine does when Cloudflare says 403
       await h.app.evaluate(({ ipcMain }) => {
         ipcMain.removeHandler('mw:mine');
-        ipcMain.handle('mw:mine', () => ({ ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@user_1000001' }));
+        ipcMain.handle('mw:mine', () => ({ ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/u/1000001' }));
       });
       await win.click('#side [data-nav="view"][data-val="mine"]');
-      const btn = win.locator('#grid [data-mwurl="https://makerworld.com/en/@user_1000001"]');
+      const btn = win.locator('#grid [data-mwurl="https://makerworld.com/en/u/1000001"]');
       await btn.waitFor({ timeout: 10000 });
       assert((await win.locator('#grid [data-mwrefresh]').count()) === 1, 'no retry button');
       assert((await win.locator('#grid #mwprof').count()) === 1, 'no field for the profile link (the @user_ link is a 404 for users with a handle)');
