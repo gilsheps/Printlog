@@ -25,6 +25,7 @@ agent tasks. Desktop only (Mac + Windows); the phone build is out of scope unles
 | D3 | What "encrypted at rest" covers | T6 | **Decided:** only the history file `.shelf/printer-sync.json`, AES-256-GCM, key kept with Electron `safeStorage` in userData (never in the library). Only the main process decrypts; the renderer gets the data over IPC. Covers, models and timelapses stay plain files. Drive keeps not uploading history. An "Export history" button writes an unencrypted JSON/CSV copy for backups and moving computers |
 | D4 | How users add the connector to Claude | T1 | **Decided:** a node-type `.mcpb` (double-click to add) plus a "Copy setup" button for manual config |
 | D5 | Timelapse folders named by model: copy files, or link | T4 | **Decided:** copy into `<library>/Timelapses/<model>/`, keep the original name |
+| D7 | How the connector reads the encrypted history | T1, T6 | **Decided:** while the connector is on, the app keeps an owner-only decrypted copy in userData (`mcp-history.json`); turning it off removes it |
 | D6 | Timelapses need the printer on the LAN (cloud has none): OK to state that limit in the UI and the connector? | T3, T4 | **Decided: yes** |
 
 ## Phase 0: research (read-only, parallel, no code changes)
