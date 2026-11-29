@@ -234,6 +234,13 @@ const profile = meta(load('h2c-studio2')).slice;
   assert.ok(!compareSlices(bedName2, bedCode2).some((r) => r.field === 'bed'));
   // the printer is compared only when both sides name it the same way (cloud "H2C" vs file "Bambu Lab P1S")
   assert.ok(!compareSlices(bedName2, bedCode2).some((r) => r.field === 'printer'));
+  // no setting is compared across kinds of source: cloud filaments vs the sliced file's filaments
+  const cloudFil = printSlice(cloudEntry({ plate: 1, filaments: [{ type: 'PETG', color: '#000000', grams: 30 }] }), {});
+  const fileFil = printSlice(cloudEntry({ plate: 1 }), { sliced: mk({}) });
+  assert.strictEqual(cloudFil.from.filaments, 'cloud');
+  assert.strictEqual(fileFil.from.filaments, 'sliced');
+  const cross = compareSlices(cloudFil, fileFil);
+  assert.ok(!cross.some((r) => r.field === 'filaments'), 'a cloud value compared with a sliced-file value');
   // estimates are not settings
   assert.ok(!compareSlices(printSlice(cloudEntry({ estMinutes: 10, grams: 1 }), {}), printSlice(cloudEntry(), {})).length);
   // cloud-only records: filament colours still compare

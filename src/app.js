@@ -833,8 +833,10 @@ async function nativeSettings() {
   };
   box.addEventListener('change', async (e) => {
     if (e.target.id !== 'omcp') return;
-    try { mcp = { ...mcp, ...(await native.mcp.set(e.target.checked)) }; } catch (err) { toast(_t('השמירה נכשלה: ') + (err && err.message), true); }
-    toast(mcp.enabled ? _t('החיבור ל-Claude פעיל') : _t('החיבור ל-Claude כבוי'));
+    try {
+      mcp = { ...mcp, ...(await native.mcp.set(e.target.checked)) };
+      toast(mcp.enabled ? _t('החיבור ל-Claude פעיל') : _t('החיבור ל-Claude כבוי'));
+    } catch (err) { toast(_t('השמירה נכשלה: ') + (err && err.message), true); }
     const sec = $('.mcp-sec', box); // redraw only this part: other unsaved changes in the dialog stay
     if (sec) sec.outerHTML = MCP_SECTION(mcp);
   });

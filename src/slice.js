@@ -213,8 +213,9 @@ function key(k, v) {
 }
 
 // the settings that differ between two prints of the same design (estimates are not settings: left out).
-// A field counts only when both prints know it from the same kind of source, so a cloud model code
-// ("X1C") is never "different" from the sliced file's printer name ("Bambu Lab X1 Carbon").
+// A field counts only when both prints know it from the same kind of source (sliced file vs sliced file,
+// cloud vs cloud), so a cloud model code ("X1C") is never "different" from the sliced file's printer name
+// ("Bambu Lab X1 Carbon"), and a cloud value is never set against a sliced-file value of any other setting.
 export const COMPARE_FIELDS = ['printer', 'nozzles', 'layer', 'infill', 'infillPattern', 'walls', 'supports', 'supportType', 'bed', 'nozzleTemp', 'bedTemp', 'filaments'];
 // → [{ field, a, b }]; rows.compared = how many settings both prints know
 export function compareSlices(a, b) {
@@ -224,7 +225,7 @@ export function compareSlices(a, b) {
   for (const k of COMPARE_FIELDS) {
     const ka = key(k, a.values[k]), kb = key(k, b.values[k]);
     if (ka == null || kb == null) continue;
-    if (k === 'printer' && a.from[k] !== b.from[k]) continue;
+    if (!a.from || !b.from || a.from[k] !== b.from[k]) continue;
     rows.compared++;
     if (ka !== kb) rows.push({ field: k, a: a.values[k], b: b.values[k] });
   }
