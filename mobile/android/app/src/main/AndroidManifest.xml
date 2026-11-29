@@ -23,7 +23,8 @@
             </intent-filter>
 
             <!-- STL / 3MF from other apps: "Open with" and Share. Many file managers say octet-stream for
-                 an .stl; DeviceFilesPlugin keeps only .stl / .3mf names. No storage permission needed. -->
+                 an .stl, and WhatsApp says zip for a .3mf (it is a zip);
+                 DeviceFilesPlugin keeps only .stl / .3mf names, so any other zip gets a short message. No storage permission needed. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -40,6 +41,9 @@
                 <data android:mimeType="application/vnd.ms-3mfdocument" />
                 <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -57,6 +61,9 @@
                 <data android:mimeType="application/vnd.ms-3mfdocument" />
                 <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
             </intent-filter>
 
         </activity>
