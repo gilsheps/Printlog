@@ -7,6 +7,7 @@ const { GDrive } = require('./gdrive');
 const { Cameras } = require('./camera');
 const makerworld = require('./makerworld');
 const { _t, setLang, getLang } = require('./i18n');
+const historyStore = require('./history-store');
 
 // Internal name stays 'Model Shelf' on purpose: settings and the encrypted Bambu sign-in are
 // stored under it, so renaming the app (now PrintLog) keeps them. Shown name comes from productName.
@@ -18,6 +19,8 @@ const CFG_FILE = path.join(app.getPath('userData'), 'config.json');
 const HAD_CFG = fs.existsSync(CFG_FILE); // existing users keep Hebrew; a new install follows the system language
 let win = null, tray = null, quitting = false, engine = null, lastSync = null;
 let cameras = null;
+// the print history (.shelf/printer-sync.json), encrypted at rest with a key wrapped by safeStorage in userData
+const history = historyStore.createHistoryStore({ userData: app.getPath('userData'), safeStorage, log: (m) => console.log(`[${new Date().toISOString()}] ${m}`) });
 
 /* ---------------- config (token encrypted with the OS keychain when possible) */
 function readCfg() {
@@ -65,13 +68,17 @@ ipcMain.handle('fs:list', async (_e, rel) => {
 ipcMain.handle('fs:stat', async (_e, rel) => {
   try { const s = await fs.promises.stat(resolveRel(rel)); return { size: s.size, mtime: Math.round(s.mtimeMs), dir: s.isDirectory() }; } catch { return null; }
 });
+// the history file is encrypted: the window reads it through history:read, and never writes it
+const isHistoryFile = (p) => cfg().library && path.dirname(p) === path.join(cfg().library, '.shelf') && path.basename(p).startsWith(historyStore.FILE);
 ipcMain.handle('fs:read', async (_e, rel) => {
   if (String(rel).startsWith('@gdrive/')) return gdriveRead(rel);
+  if (isHistoryFile(resolveRel(rel))) throw new Error('use history:read');
   const b = await fs.promises.readFile(resolveRel(rel));
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 });
 ipcMain.handle('fs:write', async (_e, rel, data) => {
   const p = resolveRel(rel);
+  if (isHistoryFile(p)) throw new Error('the history file is written by the app only');
   await fs.promises.mkdir(path.dirname(p), { recursive: true });
   const tmp = p + '.shelf-tmp';
   await fs.promises.writeFile(tmp, Buffer.from(data));
@@ -384,6 +391,63 @@ open "$1"
   } catch (e) { return { ok: false, error: e.code === 'EACCES' ? _t('אין הרשאה להחליף את האפליקציה בתיקייה הזו') : e.message }; }
 });
 ipcMain.handle('app:open', (_e, url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) shell.openExternal(url); });
+/* ---------------- print history: read (decrypted here), retention period, export */
+const libHistoryFile = () => (cfg().library ? historyStore.historyFile(cfg().library) : '');
+// the decrypted history: the running engine's copy when there is one, else the file. Also for the MCP connector's copy (later).
+function currentHistory() {
+  if (engine && engine.out) return engine.out.data;
+  return cfg().library ? history.readLibrary(cfg().library) : null;
+}
+const histMtime = (f) => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } };
+ipcMain.handle('history:read', (_e, since) => {
+  const f = libHistoryFile();
+  if (!f) return null;
+  let mtime = histMtime(f);
+  if (since != null && mtime && mtime === since) return { unchanged: true, mtime, reset: history.takeReset() };
+  const r = history.read(f);
+  mtime = histMtime(f); // a plain file was just rewritten encrypted
+  return { data: r.data, mtime, reset: history.takeReset() };
+});
+const validMonths = (m) => (historyStore.RETENTION.includes(+m) ? +m : null);
+ipcMain.handle('history:retentionPreview', (_e, months) => {
+  const m = validMonths(months);
+  const d = currentHistory();
+  return { current: +cfg().options.historyMonths || 0, remove: m == null ? 0 : historyStore.countOld((d && d.prints) || [], m) };
+});
+ipcMain.handle('history:setRetention', (_e, months) => {
+  const m = validMonths(months);
+  if (m == null) return { ok: false };
+  const c = cfg();
+  c.options.historyMonths = m;
+  saveCfg(c);
+  let removed = 0;
+  if (engine && engine.out) { removed = engine.out.prune(); if (removed) engine.out.write(); }
+  else if (c.library) {
+    const f = historyStore.historyFile(c.library);
+    const r = history.read(f);
+    if (r.data) {
+      const gone = historyStore.prune(r.data, m);
+      if (gone.length) { historyStore.removeCovers(c.library, gone, r.data.prints); history.write(f, r.data); }
+      removed = gone.length;
+    }
+  }
+  if (removed) console.log(`[${new Date().toISOString()}] history: period ${m || 'all'} months, ${removed} old record(s) removed`);
+  return { ok: true, removed };
+});
+// a plain copy for backups or moving to another computer: JSON + CSV, where the user picks
+ipcMain.handle('history:export', async () => {
+  const d = currentHistory();
+  const prints = (d && d.prints) || [];
+  const r = await dialog.showSaveDialog(win, { title: _t('ייצוא היסטוריית ההדפסות'), defaultPath: `printlog-history-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return null;
+  try {
+    const json = /\.json$/i.test(r.filePath) ? r.filePath : r.filePath + '.json';
+    const csv = json.replace(/\.json$/i, '.csv');
+    fs.writeFileSync(json, JSON.stringify(historyStore.exportJson(d), null, 1));
+    fs.writeFileSync(csv, historyStore.toCsv(prints));
+    return { ok: true, path: json, csv, count: prints.length };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 ipcMain.handle('mw:mine', (_e, o) => makerworld.mine(cfg(), { refresh: !!(o && o.refresh) }));
 
 /* ---------------- window, tray, notifications */
@@ -422,8 +486,8 @@ function showWindow() {
 }
 function printerSummary() {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(cfg().library, '.shelf', 'printer-sync.json'), 'utf8'));
-    const p = Object.values(d.printers || {})[0];
+    const d = currentHistory();
+    const p = Object.values((d && d.printers) || {})[0];
     if (!p) return '';
     const st = { running: _t('מדפיס'), prepare: _t('מתכונן'), pause: _t('מושהה'), finish: _t('סיים'), failed: _t('נכשל'), idle: _t('פנוי'), offline: _t('לא מחובר') }[p.state] || p.state || '';
     return `${p.name}: ${st}${p.state === 'running' && p.progress != null ? ` ${p.progress}%` : ''}${p.job && ['running', 'pause', 'prepare'].includes(p.state) ? ` · ${p.job}` : ''}`;
@@ -489,6 +553,8 @@ function setAppMenu() {
 app.whenReady().then(() => {
   const c0 = cfg();
   if (!c0.options.lang) { c0.options.lang = HAD_CFG || /^(he|iw)\b/i.test(app.getLocale()) ? 'he' : 'en'; saveCfg(c0); }
+  // history period: 3 months on a new install; an existing user keeps everything until they choose otherwise
+  if (c0.options.historyMonths == null) { c0.options.historyMonths = HAD_CFG ? 0 : 3; saveCfg(c0); }
   setLang(c0.options.lang);
   setAppMenu();
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'PrintLog', applicationVersion: app.getVersion() });
@@ -503,6 +569,7 @@ app.whenReady().then(() => {
     alert: notifyAlert,
     onModel: (ev) => { if (win && !win.isDestroyed()) win.webContents.send('model-progress', ev); },
     log: (m) => console.log(`[${new Date().toISOString()}] ${m}`),
+    history,
   });
   cameras = new Cameras({ appDir: __dirname, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, log: (m) => console.log(`[${new Date().toISOString()}] ${m}`) });
   cameras.onFrame = (serial, dataUrl) => { if (win && !win.isDestroyed()) win.webContents.send('camera-frame', { serial, dataUrl }); };

@@ -1,6 +1,7 @@
 import { _t } from './i18n.js';
 // Import of prints recorded by the Shelf Sync helper (.shelf/printer-sync.json)
 import { uid, baseName } from './store.js';
+import { native } from './native.js';
 
 export const SYNC_FILE = 'printer-sync.json';
 
@@ -13,6 +14,20 @@ export function norm(s) {
 }
 
 export async function readSyncFile(lib) {
+  // desktop: the file is encrypted at rest and only the app (main process) opens it. The phone
+  // (its shelfNative has no history) and the browser read the file as before.
+  if (native && native.history && native.history.read) {
+    try {
+      const r = await native.history.read(lib._sync ? lib._syncMtime : null);
+      if (!r) return { data: null, changed: false };
+      if (r.unchanged && lib._sync) return { data: lib._sync, changed: false, reset: r.reset };
+      lib._syncMtime = r.mtime;
+      lib._sync = r.data || null;
+      return { data: lib._sync, changed: !!lib._sync, reset: r.reset };
+    } catch {
+      return { data: null, changed: false };
+    }
+  }
   try {
     const fh = await lib.meta.getFileHandle(SYNC_FILE);
     const f = await fh.getFile();

@@ -11,20 +11,35 @@ const os = require('os');
 const { syncPrinter: syncTimelapse } = require('./timelapse');
 const printerFiles = require('./printerfiles');
 const { _t } = require('./i18n');
-const { OUT_NAME, nowIso, parseT, CloudError, AuthExpired, cloudGate, nextBackoff, BambuCloud, taskToEntry, samePrint, foldLive, addPrint } = require('./bambu-cloud');
+const { nowIso, parseT, CloudError, AuthExpired, cloudGate, nextBackoff, BambuCloud, taskToEntry, samePrint, foldLive, addPrint } = require('./bambu-cloud');
 const { LiveWatcher } = require('./live');
+const { createHistoryStore, historyFile, prune, removeCovers, cutoffFor, recordTime } = require('./history-store');
+const plainStore = createHistoryStore({ safeStorage: null }); // tests and callers without a key: plain JSON
 
 /* ---------------------------------------------------------------- output file */
 class Output {
-  constructor(library, mode, onWrite) {
-    this.file = path.join(library, '.shelf', OUT_NAME);
+  // opts.store: app/history-store.js (encrypted at rest); opts.months(): the history period (0 = everything)
+  constructor(library, mode, onWrite, opts = {}) {
+    this.library = library;
+    this.file = historyFile(library);
     this.onWrite = onWrite;
+    this.store = opts.store || plainStore;
+    this.months = opts.months || (() => 0);
     this.data = { schema: 1, helper: {}, printers: {}, prints: [] };
-    try { const d = JSON.parse(fs.readFileSync(this.file, 'utf8')); if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; } catch { }
+    const r = this.store.read(this.file);
+    this.state = r.state; // 'unreadable': set aside, this history starts fresh (and is pulled from the cloud again)
+    const d = r.data;
+    if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
     this.data.helper = { version: 'app', app: true, mode, host: os.hostname(), started: nowIso() };
     this.lastWrite = 0; this.pending = false;
     // older versions missed some matches and left a live duplicate next to the cloud record
     for (const c of this.data.prints.filter((p) => p.source === 'cloud')) this.foldLive(c);
+  }
+  // records older than the history period leave the history (their covers too, when nothing else uses them)
+  prune(now) {
+    const removed = prune(this.data, this.months(), now);
+    if (removed.length) removeCovers(this.library, removed, this.data.prints);
+    return removed.length;
   }
   knownCloudIds() { return new Set(this.data.prints.filter((p) => (p.key || '').startsWith('cloud-')).map((p) => p.key.slice(6))); }
   setHelper(kw) { Object.assign(this.data.helper, kw); this.write(); }
@@ -41,10 +56,8 @@ class Output {
     this.data.helper.written = nowIso();
     this.lastWrite = Date.now(); this.pending = false;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 1));
-      fs.renameSync(tmp, this.file);
+      this.prune();
+      this.store.write(this.file, this.data);
       this.onWrite && this.onWrite();
     } catch (e) { console.error('write failed', e); }
   }
@@ -253,8 +266,9 @@ function discover(ms = 8000, log) {
 
 /* ---------------------------------------------------------------- engine */
 class Engine {
-  constructor({ getConfig, saveConfig, notify, onWrite, onModel, alert, log }) {
+  constructor({ getConfig, saveConfig, notify, onWrite, onModel, alert, log, history }) {
     Object.assign(this, { getConfig, saveConfig, notify, onWrite, onModel: onModel || (() => {}), alert: alert || (() => {}) });
+    this.history = history || plainStore;
     this.inflight = new Map(); // print key -> download promise
     this.watchers = {}; // serial -> LiveWatcher (for the printer screen)
     this.queue = [];
@@ -288,7 +302,7 @@ class Engine {
     this.stop();
     const cfg = this.getConfig();
     if (!cfg.library || !cfg.mode || cfg.mode === 'off') return;
-    const out = (this.out = new Output(cfg.library, cfg.mode, this.onWrite));
+    const out = (this.out = new Output(cfg.library, cfg.mode, this.onWrite, { store: this.history, months: () => +(this.getConfig().options || {}).historyMonths || 0 }));
     // 1.1.9–1.1.11 saved downloaded models in a visible "Bambu Cloud" folder: move them out of sight
     try {
       let moved = 0;
@@ -311,6 +325,7 @@ class Engine {
     }
     this.logFile = path.join(cfg.library, '.shelf', 'sync.log');
     try { fs.mkdirSync(path.dirname(this.logFile), { recursive: true }); } catch { }
+    if (out.state === 'unreadable') this.log('history: the saved history could not be opened; starting fresh' + (cfg.cloud?.token ? ', pulling it from Bambu Cloud again' : ''));
     this.log(`engine start: mode=${cfg.mode} printers=${(cfg.printers || []).map((p) => `${p.name}[${p.ip ? 'ip' : '-'}${p.access_code ? '+code' : ''}]`).join(' ')} cloud=${cfg.cloud?.token ? 'yes' : 'no'}`);
     out.setHelper({ lastError: '', needsLogin: false, stopped: null });
     const printers = cfg.printers || [];
@@ -415,8 +430,11 @@ class Engine {
     out.data.idsVer = 2;
     let n = 0;
     const recent = [];
+    // prints older than the history period aren't added (and their covers aren't fetched)
+    const cut = cutoffFor(+(cfg.options || {}).historyMonths || 0);
     for (const t of tasks) {
       const e = taskToEntry(t, printers);
+      if (e && cut != null && recordTime(e) != null && recordTime(e) < cut) continue;
       if (e && out.addPrint(e)) { n++; if (!first && known.size && Date.now() - (parseT(e.end) || 0) < 3 * 3600000) recent.push(e); }
     }
     await this.cacheCovers(cfg.library);
