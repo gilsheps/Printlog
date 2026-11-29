@@ -2,6 +2,7 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { Matrix4, Vector3 } from 'three';
+import { parseSliceInfo, buildSlice } from './slice.js';
 
 const DEFAULT_COLOR = '#c9ced6';
 
@@ -261,23 +262,6 @@ function parseModelSettings(xml) {
   return res;
 }
 
-function parseSliceInfo(xml) {
-  if (!xml) return null;
-  const plates = [];
-  const reP = /<plate>([\s\S]*?)<\/plate>/g;
-  let m;
-  while ((m = reP.exec(xml))) {
-    const b = m[1];
-    const get = (k) => { const r = new RegExp('key="' + k + '"\\s+value="([^"]*)"').exec(b); return r ? r[1] : null; };
-    const filaments = [];
-    const reF = /<filament\b([^>]*)\/?>/g;
-    let f;
-    while ((f = reF.exec(b))) filaments.push(attrs(f[1]));
-    plates.push({ index: get('index'), prediction: +get('prediction') || 0, weight: +get('weight') || 0, filaments });
-  }
-  return plates.length ? plates : null;
-}
-
 const first = (v) => (Array.isArray(v) ? v[0] : v);
 
 export function summarizeSettings(settings, slice) {
@@ -317,7 +301,7 @@ export function read3MFMeta(buffer) {
   let files;
   try {
     files = unzipSync(u8, {
-      filter: (f) => /^Metadata\/(plate_\d+\.png|thumbnail\.png|project_settings\.config|slice_info\.config|model_settings\.config|Slic3r_PE\.config)$/i.test(f.name)
+      filter: (f) => /^Metadata\/(plate_\d+\.png|plate_\d+\.json|thumbnail\.png|project_settings\.config|slice_info\.config|model_settings\.config|Slic3r_PE\.config)$/i.test(f.name)
         || /^Auxiliaries\/\.thumbnails\/thumbnail_(3mf|middle)\.png$/i.test(f.name)
         || (f.name === '3D/3dmodel.model' && f.originalSize < 4e6),
     });
@@ -350,8 +334,16 @@ function extractMeta(files) {
       if (mm) settings[mm[1]] = mm[2].includes(';') ? mm[2].split(';') : mm[2];
     }
   }
-  const slice = files['Metadata/slice_info.config'] ? parseSliceInfo(strFromU8(files['Metadata/slice_info.config'])) : null;
-  meta.print = summarizeSettings(settings, slice);
+  const info = files['Metadata/slice_info.config'] ? parseSliceInfo(strFromU8(files['Metadata/slice_info.config'])) : null;
+  meta.print = summarizeSettings(settings, info && info.plates.length ? info.plates : null);
+  // the full slice data (per plate, two-nozzle printers, plate_N.json): src/slice.js
+  const plateJsons = {};
+  for (const n of Object.keys(files)) {
+    const mm = /^Metadata\/plate_(\d+)\.json$/i.exec(n);
+    if (mm) try { plateJsons[+mm[1]] = JSON.parse(strFromU8(files[n])); } catch { }
+  }
+  const thumbIds = Object.keys(files).map((n) => /^Metadata\/plate_(\d+)\.png$/i.exec(n)).filter((x) => x && files[x.input].length > 200).map((x) => +x[1]);
+  meta.slice = buildSlice(settings, info, plateJsons, thumbIds);
   const area = settings && settings.printable_area;
   if (Array.isArray(area) && area.length >= 3) {
     const pts = area.map((s) => String(s).split('x').map(Number));

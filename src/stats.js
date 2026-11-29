@@ -37,7 +37,9 @@ export function printCostText(print, opts) {
   if (c.noData && !c.total) return '';
   const m = money(c.total, null, st.currency);
   // part of the filament has no price or no weight: the real cost is at least this
-  return c.noData || c.unpriced.length ? _t`לפחות ${m}` : m;
+  if (c.noData || c.unpriced.length) return _t`לפחות ${m}`;
+  // priced with a type-wide (average) price, not the filament's own color: an estimate
+  return c.estimated ? '≈ ' + m : m;
 }
 const num = (n, d = 0) => { try { return new Intl.NumberFormat(loc(), { maximumFractionDigits: d }).format(+n || 0); } catch { return String(n); } };
 const monthLabel = (k, withYear) => { const [y, m] = k.split('-').map(Number); try { return new Date(y, m - 1, 1).toLocaleDateString(loc(), withYear ? { month: 'short', year: '2-digit' } : { month: 'short' }); } catch { return k; } };
@@ -246,6 +248,7 @@ export function renderStats(el, ctx) {
       ${card(num(s.minutes / 60), _t('שעות הדפסה'))}
     </div>
     ${s.noData ? `<div class="hint st-nodata">${_t`ל-${num(s.noData)} הדפסות אין נתוני משקל (ללא נתונים). הן לא נספרות בפילמנט ובעלות הפילמנט, ולכן הסכומים בפועל גבוהים יותר.`}</div>` : ''}
+    ${priced && s.estimated ? `<div class="hint st-nodata">${_t`העלות של ${num(s.estimated)} הדפסות משוערת: חלק מהפילמנט תומחר לפי מחיר כללי לסוג ולא לפי הצבע שלו.`}</div>` : ''}
     <div class="st-grid">
       <div class="st-card st-wide"><h4 class="st-h">${_t('עלות לפי חודש')}</h4>
         ${legend([['st-seg fil', _t('פילמנט')], ['st-seg pow', _t('חשמל')]])}
