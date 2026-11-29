@@ -125,6 +125,73 @@ assert.strictEqual(fs.readFileSync(path.join(lib, 'Timelapses', 'Cable clip v2',
 const pc2 = { serial: 'S2', title: 'Box.gcode.3mf', timelapse: 'timelapse/S1_video_1.mp4' };
 assert.strictEqual(copyToModelFolder(lib, pc2), 'Timelapses/Box/S1_video_1.mp4', 'no design: the title, without the extension');
 
+// #5: two stored videos that both fit one new print: the first takes it, the second is 'linked', not a second link
+{
+  const d2 = { prints: [A], timelapseUnmatched: [
+    { serial: 'S1', ...vid(base + 4 * HOUR + 5 * MIN), reason: 'none' },
+    { serial: 'S1', ...vid(base + 4 * HOUR + 40 * MIN), reason: 'none' },
+  ] };
+  rematch(d2);
+  d2.prints.push(B);
+  assert.strictEqual(rematch(d2), 2);
+  assert.strictEqual(d2.timelapseUnmatched[0].link, 'b');
+  assert.strictEqual(d2.timelapseUnmatched[1].link, undefined, 'one print, one video');
+  assert.strictEqual(d2.timelapseUnmatched[1].reason, 'linked');
+  assert.strictEqual(d2.timelapseUnmatched[1].hint, 'b');
+  assert.strictEqual(rematch(d2), 0, 'stable: nothing changes on the next round');
+  // the waiting video counts for a fresh match too
+  const tk = new Map([['b', 'S1/' + d2.timelapseUnmatched[0].name]]);
+  assert.strictEqual(matchVideo([B], 'S1', vid(base + 4 * HOUR + 20 * MIN), tk).reason, 'linked');
+  assert.strictEqual(matchVideo([B], 'S1', d2.timelapseUnmatched[0], tk).print, B, 'its own waiting video still matches');
+  // a hidden video holds nothing
+  d2.timelapseUnmatched[0].ignored = true; delete d2.timelapseUnmatched[0].link;
+  assert.strictEqual(rematch(d2), 1);
+  assert.strictEqual(d2.timelapseUnmatched[1].link, 'b');
+}
+
+// #11: printer-made names: only a plain video file name
+for (const ok of ['video_2026-01-01_10-00-00.mp4', 'Timelapse (2) a-b.AVI']) assert.ok(T.safeVideoName(ok), ok);
+for (const bad of ['../video.mp4', '..\\video.mp4', 'a/b.mp4', 'a\\b.mp4', 'x\u0001.mp4', 'x\n.mp4', 'a..b.mp4', '.mp4x', 'video.mp4.exe', '', null, 'C:video.mp4'])
+  assert.ok(!T.safeVideoName(bad), JSON.stringify(bad));
+// a bad stored name is not used for the copy (the shelf file's own name is), a path out of the shelf is refused
+{
+  const pe = { serial: 'S1', design: 'Evil', timelapse: 'timelapse/S1_video_1.mp4', timelapseName: '../../evil.mp4' };
+  assert.strictEqual(copyToModelFolder(lib, pe), 'Timelapses/Evil/video_1.mp4');
+  assert.ok(!fs.existsSync(path.join(lib, 'evil.mp4')) && !fs.existsSync(path.join(lib, '..', 'evil.mp4')));
+  const po = { serial: 'S1', design: 'Out', timelapse: '../../outside.mp4' };
+  assert.strictEqual(copyToModelFolder(lib, po), '');
+  assert.strictEqual(po.timelapseCopyError.reason, 'bad video path');
+}
+
+// #12: Windows names, and a failed copy is not retried every round
+assert.strictEqual(T.folderName({ design: 'CON' }), 'CON_');
+assert.strictEqual(T.folderName({ design: 'nul' }), 'nul_');
+assert.strictEqual(T.folderName({ design: 'com1.stl' }), 'com1_.stl');
+assert.strictEqual(T.folderName({ design: 'LPT9' }), 'LPT9_');
+assert.strictEqual(T.folderName({ design: 'COM10' }), 'COM10', 'not reserved');
+assert.strictEqual(T.folderName({ design: 'Console' }), 'Console');
+assert.strictEqual(T.folderName({ design: 'Box. . .' }), 'Box', 'no trailing dots or spaces');
+assert.strictEqual(T.folderName({ design: '...' , title: 'T' }), 'T');
+assert.ok(!/[. ]$/.test(T.folderName({ design: 'a'.repeat(99) + ' .b' })), 'cut to length leaves no trailing space/dot');
+fs.writeFileSync(path.join(lib, '.shelf', 'timelapse', 'S1_aux.mp4'), 'xy');
+assert.strictEqual(copyToModelFolder(lib, { serial: 'S1', design: 'Aux', timelapse: 'timelapse/S1_aux.mp4', timelapseName: 'aux.mp4' }), 'Timelapses/Aux_/aux_.mp4', 'reserved folder and file name');
+{
+  const pm = { serial: 'S1', design: 'Gone', timelapse: 'timelapse/S1_missing.mp4' };
+  const outc = { data: { prints: [pm] } };
+  const lg = [];
+  assert.strictEqual(T.copyAll(outc, lib, (m) => lg.push(m)), 1, 'a new failure is a change (saved)');
+  assert.strictEqual(pm.timelapseCopyError.reason, 'ENOENT');
+  assert.strictEqual(pm.timelapseCopyError.video, 'timelapse/S1_missing.mp4');
+  assert.strictEqual(T.copyAll(outc, lib, (m) => lg.push(m)), 0, 'not tried again');
+  assert.strictEqual(lg.length, 1);
+  // the file appears and the model name changes: tried again, and the error goes
+  fs.writeFileSync(path.join(lib, '.shelf', 'timelapse', 'S1_missing.mp4'), 'z');
+  pm.design = 'Back';
+  assert.strictEqual(T.copyAll(outc, lib, () => {}), 1);
+  assert.strictEqual(pm.timelapseCopy, 'Timelapses/Back/missing.mp4');
+  assert.strictEqual(pm.timelapseCopyError, undefined);
+}
+
 // listVideos: every folder, the same name once
 (async () => {
   const fake = { list: async (d) => { if (d === '/timelapse') return [{ name: 'video_2026-01-01_10-00-00.mp4', isFile: true, size: 5 }, { name: 'thumbnail', isFile: false }];
@@ -137,10 +204,11 @@ assert.strictEqual(copyToModelFolder(lib, pc2), 'Timelapses/Box/S1_video_1.mp4',
   // syncPrinter against a fake FTPS client: links the one that fits, stores the other, deletes nothing
   const orig = { access: ftp.Client.prototype.access, list: ftp.Client.prototype.list, downloadTo: ftp.Client.prototype.downloadTo, remove: ftp.Client.prototype.remove, close: ftp.Client.prototype.close };
   const removed = [];
+  let listing = null; // null: the two videos below
   const okName = name(base + 20 * MIN), offName = name(base + 3 * HOUR);
   Object.assign(ftp.Client.prototype, {
     access: async () => ({}), close() {},
-    list: async (d) => (d === '/usb/timelapse' ? [{ name: okName, isFile: true, size: 4 }, { name: offName, isFile: true, size: 4 }] : []),
+    list: async (d) => (d === '/usb/timelapse' ? (listing || [{ name: okName, isFile: true, size: 4 }, { name: offName, isFile: true, size: 4 }]) : []),
     downloadTo: async (w) => new Promise((res, rej) => w.end(Buffer.from('data'), (e) => (e ? rej(e) : res()))),
     remove: async (r) => { removed.push(r); },
   });
@@ -167,6 +235,80 @@ assert.strictEqual(copyToModelFolder(lib, pc2), 'Timelapses/Box/S1_video_1.mp4',
   assert.strictEqual(await syncPrinter({ printer: { serial: 'S1', name: 'H2S', ip: '127.0.0.1', access_code: 'fake' }, library: lib2, out, del: false, log: () => {} }), 1);
   assert.strictEqual(out.data.prints[0].timelapse, 'timelapse/S1_' + offName);
   assert.strictEqual(out.data.timelapseUnmatched.length, 0);
+
+  const P1 = { serial: 'S1', name: 'H2S', ip: '127.0.0.1', access_code: 'fake' };
+  const f = (n) => ({ name: n, isFile: true, size: 4 });
+  // #5: an automatic link to a print that meanwhile has another video: not downloaded, not overwritten, back to 'linked'
+  {
+    const lib3 = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-tl3-'));
+    const v1 = name(base + 4 * HOUR + 5 * MIN), v2 = name(base + 4 * HOUR + 40 * MIN), v3 = name(base + 4 * HOUR + 20 * MIN);
+    const pb = { ...B, design: 'Bowl', timelapse: 'timelapse/S1_' + v1, timelapseName: v1, timelapseCopy: 'Timelapses/Bowl/' + v1 };
+    const o3 = { data: { prints: [pb], timelapseUnmatched: [{ serial: 'S1', name: v2, dir: '/usb/timelapse', t: fileTime(v2), reason: 'none', link: 'b', auto: true }] }, writes: 0, write() { this.writes++; } };
+    listing = [f(v2)];
+    assert.strictEqual(await syncPrinter({ printer: P1, library: lib3, out: o3, del: false, log: () => {} }), 0);
+    assert.strictEqual(pb.timelapse, 'timelapse/S1_' + v1, 'the first video stays');
+    assert.strictEqual(pb.timelapseCopy, 'Timelapses/Bowl/' + v1);
+    const u2 = o3.data.timelapseUnmatched[0];
+    assert.strictEqual(u2.link, undefined); assert.strictEqual(u2.reason, 'linked'); assert.strictEqual(u2.hint, 'b');
+    assert.ok(!fs.existsSync(path.join(lib3, '.shelf', 'timelapse', 'S1_' + v2)), 'not downloaded');
+    const w3 = o3.writes;
+    assert.strictEqual(await syncPrinter({ printer: P1, library: lib3, out: o3, del: false, log: () => {} }), 0);
+    assert.strictEqual(o3.writes, w3, 'stable, no write');
+    // a new video in the same print while another stored one waits for it: stored as 'linked'
+    const pc3 = { ...B, key: 'b3', design: 'Cup' };
+    const o4 = { data: { prints: [pc3], timelapseUnmatched: [{ serial: 'S1', name: v2, dir: '/usb/timelapse', t: fileTime(v2), reason: 'none', link: 'b3', auto: true }] }, write() {} };
+    listing = [f(v3)];
+    assert.strictEqual(await syncPrinter({ printer: P1, library: lib3, out: o4, del: false, log: () => {} }), 0);
+    const u3 = o4.data.timelapseUnmatched.find((x) => x.name === v3);
+    assert.strictEqual(u3.reason, 'linked'); assert.strictEqual(pc3.timelapse, undefined);
+    // the user's own link replaces the video on purpose, and the model-folder copy is made again for it
+    setLink(o3.data, 'S1', v2, 'b');
+    listing = [f(v2)];
+    assert.strictEqual(await syncPrinter({ printer: P1, library: lib3, out: o3, del: false, log: () => {} }), 1);
+    assert.strictEqual(pb.timelapse, 'timelapse/S1_' + v2);
+    assert.strictEqual(pb.timelapseName, v2);
+    assert.strictEqual(pb.timelapseCopy, 'Timelapses/Bowl/' + v2, 'copy redone, not the stale one');
+    assert.ok(fs.existsSync(path.join(lib3, 'Timelapses', 'Bowl', v2)));
+    fs.rmSync(lib3, { recursive: true, force: true });
+  }
+
+  // #11: a name that could leave the folder is never downloaded nor stored
+  {
+    const lib4 = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-tl4-'));
+    const o5 = { data: { prints: [{ ...A }] }, write() {} };
+    const evil = '../' + name(base + 20 * MIN);
+    listing = [f(evil), f('a\\' + name(base + 20 * MIN)), f('x\u0007.mp4')];
+    assert.strictEqual(await syncPrinter({ printer: P1, library: lib4, out: o5, del: false, log: () => {} }), 0);
+    assert.strictEqual((o5.data.timelapseUnmatched || []).length, 0);
+    assert.strictEqual(o5.data.prints[0].timelapse, undefined);
+    assert.ok(!fs.existsSync(path.join(lib4, '.shelf', name(base + 20 * MIN))));
+    fs.rmSync(lib4, { recursive: true, force: true });
+  }
+
+  // #6: a full unmatched list: hidden ones go first, what goes is remembered, a quiet round writes nothing
+  {
+    const lib5 = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-tl5-'));
+    const M = T.MAX_UNMATCHED;
+    const old = Array.from({ length: M }, (_, i) => ({ serial: 'S1', name: `video_2025-01-01_00-00-${String(i % 60).padStart(2, '0')}_${i}.mp4`, t: null, reason: 'none', ...(i >= M - 2 ? { ignored: true } : {}) }));
+    const hidden = old.slice(-2).map((u) => u.name);
+    const o6 = { data: { prints: [], timelapseUnmatched: old.slice() }, writes: 0, write() { this.writes++; } };
+    const fresh = [1, 2, 3].map((i) => `video_2025-02-0${i}_00-00-00.mp4`);
+    listing = [...old.map((u) => f(u.name)), ...fresh.map(f)];
+    await syncPrinter({ printer: P1, library: lib5, out: o6, del: false, log: () => {} });
+    const names6 = o6.data.timelapseUnmatched.map((u) => u.name);
+    assert.strictEqual(names6.length, M);
+    for (const h of hidden) assert.ok(!names6.includes(h), 'hidden ones dropped first');
+    assert.ok(!names6.includes(old[0].name), 'then the oldest');
+    for (const n6 of fresh) assert.ok(names6.includes(n6));
+    for (const h of [...hidden, old[0].name]) assert.ok(o6.data.timelapseSeen.includes('S1/' + h), 'dropped: remembered');
+    const w6 = o6.writes;
+    assert.ok(w6 >= 1);
+    await syncPrinter({ printer: P1, library: lib5, out: o6, del: false, log: () => {} });
+    assert.strictEqual(o6.writes, w6, 'nothing new: no write');
+    assert.ok(!o6.data.timelapseUnmatched.some((u) => hidden.includes(u.name)), 'a hidden video does not come back');
+    fs.rmSync(lib5, { recursive: true, force: true });
+  }
+  listing = null;
   Object.assign(ftp.Client.prototype, orig);
 
   // unreachable printer: no throw, nothing downloaded, only a log line

@@ -18,10 +18,16 @@ const { isLive, samePrint } = require('./bambu-cloud');
 // Every folder is listed: a printer may have videos in more than one.
 const DIRS = ['/timelapse', '/sdcard/timelapse', '/usb/timelapse'];
 const VIDEO = /\.(mp4|avi)$/i;
+// names come from the printer: only a plain file name goes into a local path (no separators, no '..', no control chars)
+const SAFE_NAME = /^[\w .()-]+\.(mp4|avi)$/i;
+const safeVideoName = (n) => typeof n === 'string' && n.length <= 200 && SAFE_NAME.test(n) && !n.includes('..');
+// true when `file` resolves to a path inside `dir`
+const inside = (dir, file) => { const d = path.resolve(dir), f = path.resolve(file); return f !== d && f.startsWith(d + path.sep); };
 const TOL = 10 * 60000; // tolerance around a print's window
 const HOUR = 3600000;
 const MAX_OFFSET = 14; // whole hours a printer clock can be off by (time zones -12..+14)
 const MAX_UNMATCHED = 500;
+const MAX_SEEN = 5000; // downloaded, plus unmatched entries dropped from a full list (never listed again)
 
 // video_2026-10-31_13-59-12.mp4: written in the printer's own clock, read as this computer's local time
 function fileTime(name) {
@@ -36,6 +42,7 @@ async function listVideos(client) {
     try { list = await client.list(dir); } catch { continue; } // the folder doesn't exist on this model
     for (const f of list) {
       if (!f.isFile || !VIDEO.test(f.name) || names.has(f.name)) continue; // the same card can show under two roots
+      if (!safeVideoName(f.name)) continue; // a name that could leave our folder: never downloaded
       names.add(f.name);
       out.push({ dir, name: f.name, size: f.size, t: fileTime(f.name) });
     }
@@ -77,18 +84,22 @@ function hits(prints, serial, t) {
 
 /**
  * Which print a video belongs to.
- * → { print } exactly one hit (and it has no other video yet)
+ * taken (optional): Map print key → 'serial/name' of the stored video already linked to that print (waiting
+ * for its download); such a print counts as having a video.
+ * → { print } exactly one hit (and it has no other video yet, downloaded or waiting)
  * → { reason: 'none' | 'several' | 'linked' | 'clock', offset?, hint? }
  *   'linked': the one print it fits already has another video; 'clock': no print fits, but shifting the
  *   printer's clock by `offset` whole hours (file time = real time + offset) fits exactly one print (`hint`).
  */
-function matchVideo(prints, serial, v) {
+function matchVideo(prints, serial, v, taken) {
   if (!v || v.t == null) return { reason: 'none' };
   const h = hits(prints, serial, v.t);
   if (h.length > 1) return { reason: 'several' };
   if (h.length === 1) {
     const p = h[0];
     if (p.timelapse && !String(p.timelapse).endsWith('/' + serial + '_' + v.name)) return { reason: 'linked', hint: p.key };
+    const by = taken && taken.get(p.key);
+    if (by && by !== serial + '/' + v.name) return { reason: 'linked', hint: p.key };
     return { print: p };
   }
   // no print at the printer's time: would a wrong clock (whole hours) explain it? Only report it, never apply it.
@@ -110,15 +121,27 @@ function matchPrint(prints, serial, v) { return matchVideo(prints, serial, v).pr
 
 const findPrint = (prints, key) => prints.find((p) => p && (p.key === key || (p.aliasKeys || []).includes(key)));
 
+// prints that a stored video is already linked to (waiting for its download): print key → 'serial/name'
+function takenMap(um, prints) {
+  const m = new Map();
+  for (const u of um || []) {
+    if (!u.link || u.ignored) continue;
+    const p = findPrint(prints || [], u.link);
+    if (p && !m.has(p.key)) m.set(p.key, u.serial + '/' + u.name);
+  }
+  return m;
+}
+
 // check the stored unmatched videos again (the history changed): a video that now fits exactly one print is
 // marked for import (downloaded the next time its printer is reachable). → number of entries that changed.
 function rematch(data) {
   const um = data.timelapseUnmatched || [];
+  const taken = takenMap(um, data.prints);
   let n = 0;
   for (const u of um) {
     if (u.link || u.ignored) continue;
-    const m = matchVideo(data.prints || [], u.serial, u);
-    if (m.print) { u.link = m.print.key; u.auto = true; n++; continue; }
+    const m = matchVideo(data.prints || [], u.serial, u, taken);
+    if (m.print) { u.link = m.print.key; u.auto = true; taken.set(m.print.key, u.serial + '/' + u.name); n++; continue; }
     if (m.reason !== u.reason || m.offset !== u.offset || m.hint !== u.hint) {
       u.reason = m.reason;
       if (m.offset != null) u.offset = m.offset; else delete u.offset;
@@ -141,31 +164,57 @@ function setLink(data, serial, name, key) {
 }
 
 // a folder / file name that works on Mac and Windows
-const safeName = (s) => String(s || '').replace(/\.(gcode\.)?3mf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 100);
+// Windows refuses CON, PRN, AUX, NUL, COM1-9, LPT1-9 (also with an extension): those get a '_' after the stem
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const unreserve = (s) => (RESERVED.test(s) ? s.replace(/^([^.]*)/, '$1_') : s);
+// (no trailing dots or spaces either: Windows drops them; cut to length first so the cut can't leave one)
+const safeName = (s) => unreserve(String(s || '').replace(/\.(gcode\.)?3mf$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).replace(/[. ]+$/, '').replace(/^[. ]+/, ''));
 const folderName = (p) => safeName(p.design) || safeName(p.title) || 'Unknown';
 
 // D5: a copy of a linked video in <library>/Timelapses/<model (design) name>/, under its original name.
 // The app itself keeps playing the copy in .shelf/timelapse. → the copy's path (relative to the library) or ''
+// A failure is kept on the print (timelapseCopyError: the reason, plus the video and folder it was tried with)
+// and not tried again until one of those changes.
 function copyToModelFolder(library, p, log = () => {}) {
   if (!p.timelapse || p.timelapseCopy) return p.timelapseCopy || '';
-  const src = path.join(library, '.shelf', ...String(p.timelapse).split('/'));
+  const folder = folderName(p);
   try {
+    const shelf = path.join(library, '.shelf');
+    const src = path.join(shelf, ...String(p.timelapse).split('/'));
+    if (!inside(shelf, src)) throw new Error('bad video path');
     const size = fs.statSync(src).size;
-    const orig = String(p.timelapseName || path.basename(src).replace(new RegExp('^' + String(p.serial || '').replace(/[^\w-]/g, '') + '_'), ''));
-    const dir = path.join(library, 'Timelapses', folderName(p));
+    let orig = String(p.timelapseName || '');
+    if (!safeVideoName(orig)) orig = path.basename(src).replace(new RegExp('^' + String(p.serial || '').replace(/[^\w-]/g, '') + '_'), '');
+    if (!safeVideoName(orig)) throw new Error('bad file name');
+    const top = path.join(library, 'Timelapses');
+    const dir = path.join(top, folder);
+    if (!inside(top, dir)) throw new Error('bad folder name');
+    const ext = path.extname(orig), base = unreserve(orig.slice(0, orig.length - ext.length));
+    let dst = path.join(dir, base + ext);
+    if (!inside(dir, dst)) throw new Error('bad file name');
     fs.mkdirSync(dir, { recursive: true });
-    const ext = path.extname(orig), base = orig.slice(0, orig.length - ext.length);
-    let dst = path.join(dir, orig);
     for (let i = 2; fs.existsSync(dst) && fs.statSync(dst).size !== size; i++) dst = path.join(dir, `${base} (${i})${ext}`);
     if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
     p.timelapseCopy = path.relative(library, dst).split(path.sep).join('/');
+    delete p.timelapseCopyError;
     return p.timelapseCopy;
-  } catch (e) { log(`timelapse: copy to the Timelapses folder failed (${e.message})`); return ''; }
+  } catch (e) {
+    p.timelapseCopyError = { reason: e.code || e.message, video: p.timelapse, folder };
+    log(`timelapse: copy to the Timelapses folder failed (${e.message})`);
+    return '';
+  }
 }
-// every linked video gets its copy (also the ones linked before the folders existed). → number copied
+// a failed copy is tried again only once its video or its model folder name is different
+const copyFailed = (p) => { const e = p.timelapseCopyError; return !!(e && e.video === p.timelapse && e.folder === folderName(p)); };
+// every linked video gets its copy (also the ones linked before the folders existed).
+// → number of prints changed (copied, or a new failure recorded): the caller saves when it isn't 0
 function copyAll(out, library, log) {
   let n = 0;
-  for (const p of out.data.prints || []) if (p.timelapse && !p.timelapseCopy && copyToModelFolder(library, p, log)) n++;
+  for (const p of out.data.prints || []) {
+    if (!p.timelapse || p.timelapseCopy || copyFailed(p)) continue;
+    copyToModelFolder(library, p, log);
+    n++;
+  }
   return n;
 }
 
@@ -186,6 +235,7 @@ async function syncPrinter({ printer, library, out, del, log }) {
     for (const v of vids) {
       const id = `${printer.serial}/${v.name}`;
       if (seen.has(id)) continue;
+      if (!safeVideoName(v.name)) continue; // never put a printer-made name into a path it could leave
       const ui = um.findIndex((x) => x.serial === printer.serial && x.name === v.name);
       let p = null;
       if (ui >= 0) {
@@ -193,8 +243,17 @@ async function syncPrinter({ printer, library, out, del, log }) {
         if (!u.link) continue; // unmatched: waits for the history or the user, not for another FTPS round
         p = findPrint(out.data.prints, u.link);
         if (!p) { delete u.link; changed++; continue; }
+        // the print got another video meanwhile: an automatic link never overwrites it (back to unmatched,
+        // 'linked'); the user's own link replaces it on purpose (and the model-folder copy is made again)
+        if (p.timelapse && p.timelapse !== 'timelapse/' + printer.serial + '_' + v.name && !u.manual) {
+          delete u.link; delete u.auto; delete u.offset;
+          u.reason = 'linked'; u.hint = p.key;
+          changed++;
+          log(`timelapse: ${printer.name} ${v.name} not linked (linked: ${p.title || p.key} already has a video)`);
+          continue;
+        }
       } else {
-        const m = matchVideo(out.data.prints, printer.serial, v);
+        const m = matchVideo(out.data.prints, printer.serial, v, takenMap(um, out.data.prints));
         if (!m.print) {
           um.push({ serial: printer.serial, printer: printer.name || '', name: v.name, dir: v.dir, size: v.size || 0, t: v.t, reason: m.reason, ...(m.offset != null ? { offset: m.offset } : {}), ...(m.hint ? { hint: m.hint } : {}), at: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
           changed++;
@@ -206,6 +265,7 @@ async function syncPrinter({ printer, library, out, del, log }) {
       fs.mkdirSync(dir, { recursive: true });
       const name = `${printer.serial}_${v.name}`;
       const dst = path.join(dir, name);
+      if (!inside(dir, dst)) continue;
       const part = dst + '.part';
       // the printer may serve a blanked copy (stops at the first bytes): never link it, never delete the original for it
       try { await client.downloadTo(guardedFile(part), `${v.dir}/${v.name}`); } catch (err) {
@@ -220,6 +280,8 @@ async function syncPrinter({ printer, library, out, del, log }) {
       }
       if (v.size && fs.statSync(part).size !== v.size) { fs.unlinkSync(part); throw new Error(`${v.name}: incomplete download`); }
       fs.renameSync(part, dst);
+      // a different video than before (a manual replace): the old model-folder copy is not this one's
+      if (p.timelapse !== 'timelapse/' + name) { delete p.timelapseCopy; delete p.timelapseCopyError; }
       p.timelapse = 'timelapse/' + name;
       p.timelapseName = v.name;
       const at = um.findIndex((x) => x.serial === printer.serial && x.name === v.name);
@@ -236,12 +298,20 @@ async function syncPrinter({ printer, library, out, del, log }) {
     log(`timelapse: ${printer.name} skipped (${e.message})`);
   } finally {
     // what was linked (and maybe deleted on the printer) is saved even when a later video failed
-    out.data.timelapseSeen = [...seen].slice(-2000);
-    if (um.length > MAX_UNMATCHED) um.splice(0, um.length - MAX_UNMATCHED);
+    // a full list drops hidden videos first, then the oldest. What is dropped goes into "seen", so it isn't
+    // stored (and saved) again every round, and a hidden video doesn't come back.
+    if (um.length > MAX_UNMATCHED) {
+      const order = um.map((u, i) => [u, i]).sort((a, b) => (!!b[0].ignored - !!a[0].ignored) || a[1] - b[1]);
+      const drop = new Set(order.slice(0, um.length - MAX_UNMATCHED).map((x) => x[0]));
+      for (const u of drop) seen.add(`${u.serial}/${u.name}`);
+      for (let i = um.length - 1; i >= 0; i--) if (drop.has(um[i])) um.splice(i, 1);
+      changed++;
+    }
+    out.data.timelapseSeen = [...seen].slice(-MAX_SEEN);
     if (got || blocked || changed) out.write();
     client.close();
   }
   return got;
 }
 
-module.exports = { DIRS, TOL, syncPrinter, listVideos, fileTime, windowOf, hits, matchVideo, matchPrint, rematch, setLink, copyToModelFolder, copyAll, folderName };
+module.exports = { DIRS, TOL, MAX_UNMATCHED, syncPrinter, safeVideoName, listVideos, fileTime, windowOf, hits, matchVideo, matchPrint, rematch, setLink, copyToModelFolder, copyAll, folderName };
