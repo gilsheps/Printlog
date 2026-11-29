@@ -10,6 +10,9 @@ const HEADERS = {
   'User-Agent': 'bambu_network_agent/01.09.05.01', 'X-BBL-Client-Name': 'OrcaSlicer', 'X-BBL-Client-Type': 'slicer',
   'X-BBL-Client-Version': '01.09.05.51', 'X-BBL-Language': 'en-US', Accept: 'application/json',
 };
+// The published-designs list is public: ask for it as PrintLog. Posing as the slicer here (HEADERS) is what
+// Cloudflare answers with a 403 since Nov 2026; the signed-in call in whoAmI keeps the slicer headers.
+const PUBLIC_HEADERS = { 'User-Agent': 'PrintLog (+https://github.com/gilsheps/Printlog)', Accept: 'application/json' };
 const reg = (r) => (r === 'china' ? 'china' : 'global');
 
 // Profile text -> uid string ('1216818915'), { custom: 'handle' } for a handle we can't turn into a uid, or null.
@@ -89,7 +92,7 @@ async function fetchPublished(uid, region, { fetchImpl } = {}) {
   const hits = [];
   let total = 0;
   for (let p = 0; p < MAX_PAGES; p++) {
-    const j = await getJson(`${API[reg(region)]}/v1/design-service/published/${uid}/design?limit=${PAGE}&offset=${hits.length}`, HEADERS, fetchImpl);
+    const j = await getJson(`${API[reg(region)]}/v1/design-service/published/${uid}/design?limit=${PAGE}&offset=${hits.length}`, PUBLIC_HEADERS, fetchImpl);
     const page = Array.isArray(j && j.hits) ? j.hits : [];
     total = Number(j && j.total) || 0;
     hits.push(...page);
