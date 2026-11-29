@@ -4,6 +4,7 @@ import { uid, baseName } from './store.js';
 import { native } from './native.js';
 
 export const SYNC_FILE = 'printer-sync.json';
+export const HISTORY_MAGIC = 'PLHIST1\n'; // the first bytes of the desktop app's encrypted history file
 
 export function norm(s) {
   return String(s || '')
@@ -20,10 +21,11 @@ export async function readSyncFile(lib) {
     try {
       const r = await native.history.read(lib._sync ? lib._syncMtime : null);
       if (!r) return { data: null, changed: false };
-      if (r.unchanged && lib._sync) return { data: lib._sync, changed: false, reset: r.reset };
+      const st = { reset: r.reset, state: r.state, readOnly: !!r.readOnly, restorable: r.restorable || [] };
+      if (r.unchanged && lib._sync) return { data: lib._sync, changed: false, ...st };
       lib._syncMtime = r.mtime;
       lib._sync = r.data || null;
-      return { data: lib._sync, changed: !!lib._sync, reset: r.reset };
+      return { data: lib._sync, changed: !!lib._sync, ...st };
     } catch {
       return { data: null, changed: false };
     }
@@ -32,7 +34,10 @@ export async function readSyncFile(lib) {
     const fh = await lib.meta.getFileHandle(SYNC_FILE);
     const f = await fh.getFile();
     if (lib._syncMtime === f.lastModified && lib._sync) return { data: lib._sync, changed: false };
-    const data = JSON.parse(await f.text());
+    const text = await f.text();
+    // encrypted by the desktop app (app/history-store.js): only that app opens it; say so instead of showing nothing
+    if (text.startsWith(HISTORY_MAGIC)) return { data: null, changed: false, encrypted: true };
+    const data = JSON.parse(text);
     lib._syncMtime = f.lastModified;
     lib._sync = data;
     return { data, changed: true };

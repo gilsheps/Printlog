@@ -51,6 +51,7 @@ CONFIG_DIR = Path.home() / ".shelf-sync"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 LOG_FILE = CONFIG_DIR / "shelf-sync.log"
 OUT_NAME = "printer-sync.json"
+HISTORY_MAGIC = b"PLHIST1\n"  # app/history-store.js: the desktop app's encrypted history
 
 API = {
     "login": "https://api.bambulab.com/v1/user-service/user/login",
@@ -283,12 +284,29 @@ class Output:
         self.path = Path(library) / ".shelf" / OUT_NAME
         self.lock = threading.Lock()
         self.data = {"schema": 1, "helper": {}, "printers": {}, "prints": []}
+        # read_only: the saved history can't be read here, so it is never written over (an empty start
+        # would replace every saved print)
+        self.read_only = False
         try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(d.get("prints"), list):
-                self.data["prints"] = d["prints"]
-        except Exception:
-            pass
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            raw = b""
+        except Exception as e:
+            raw = None
+            self.read_only = True
+            log(f"Could not read {self.path} ({e}); not writing to it")
+        if raw and raw.startswith(HISTORY_MAGIC):
+            # the PrintLog desktop app encrypts this file; only it can open it
+            self.read_only = True
+            log(f"{self.path} is encrypted by the PrintLog desktop app; this helper can't read it and won't write to it. Let the app record the prints, or export the history from the app first.")
+        elif raw:
+            try:
+                d = json.loads(raw.decode("utf-8"))
+                if isinstance(d.get("prints"), list):
+                    self.data["prints"] = d["prints"]
+            except Exception as e:
+                self.read_only = True
+                log(f"{self.path} can't be read ({e}); not writing to it, so nothing saved is lost")
         self.data["helper"] = {"version": VERSION, "mode": cfg.get("mode"), "host": platform.node(), "started": now_iso()}
         self._last_write = 0.0
         self._pending = False
@@ -336,6 +354,9 @@ class Output:
             return True
 
     def write(self, throttle: bool = False):
+        if self.read_only:
+            self._pending = False
+            return
         if throttle and time.time() - self._last_write < 15:
             self._pending = True
             return
@@ -924,7 +945,11 @@ def status() -> None:
     for p in cfg.get("printers", []):
         print(f"Printer : {p.get('name')}  {p.get('model', '')}  serial {p.get('serial')}  ip {p.get('ip', '-')}")
     try:
-        d = json.loads((Path(cfg["library"]) / ".shelf" / OUT_NAME).read_text(encoding="utf-8"))
+        f = Path(cfg["library"]) / ".shelf" / OUT_NAME
+        if f.exists() and f.read_bytes().startswith(HISTORY_MAGIC):
+            print("The history file is encrypted by the PrintLog desktop app (this helper doesn't write to it).")
+            return
+        d = json.loads(f.read_text(encoding="utf-8"))
         h = d.get("helper", {})
         print(f"Last sync: {h.get('lastSync', '-')}  prints recorded: {len(d.get('prints', []))}  {('ERROR: ' + h['lastError']) if h.get('lastError') else ''}")
     except Exception:

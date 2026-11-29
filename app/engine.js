@@ -13,8 +13,9 @@ const printerFiles = require('./printerfiles');
 const { _t } = require('./i18n');
 const { nowIso, parseT, CloudError, AuthExpired, cloudGate, nextBackoff, BambuCloud, taskToEntry, samePrint, foldLive, addPrint } = require('./bambu-cloud');
 const { LiveWatcher } = require('./live');
-const { createHistoryStore, historyFile, prune, removeCovers, cutoffFor, recordTime } = require('./history-store');
+const { createHistoryStore, historyFile, prune, removeCovers, cutoffFor, recordTime, settleHistoryMonths } = require('./history-store');
 const plainStore = createHistoryStore({ safeStorage: null }); // tests and callers without a key: plain JSON
+const READ_ONLY = ['locked', 'stuck', 'conflict', 'refused'];
 
 /* ---------------------------------------------------------------- output file */
 class Output {
@@ -28,6 +29,9 @@ class Output {
     this.data = { schema: 1, helper: {}, printers: {}, prints: [] };
     const r = this.store.read(this.file);
     this.state = r.state; // 'unreadable': set aside, this history starts fresh (and is pulled from the cloud again)
+    // the saved history is there but can't be opened now (key locked, set-aside refused, two computers):
+    // nothing is written, so it is never replaced by this empty start
+    this.readOnly = READ_ONLY.includes(r.state);
     const d = r.data;
     if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (Array.isArray(d.timelapseUnmatched)) this.data.timelapseUnmatched = d.timelapseUnmatched; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
     this.data.helper = { version: 'app', app: true, mode, host: os.hostname(), started: nowIso() };
@@ -35,8 +39,10 @@ class Output {
     // older versions missed some matches and left a live duplicate next to the cloud record
     for (const c of this.data.prints.filter((p) => p.source === 'cloud')) this.foldLive(c);
   }
-  // records older than the history period leave the history (their covers too, when nothing else uses them)
+  // records older than the history period leave the history (their covers too, when nothing else uses them).
+  // Only when the user chose a shorter period (history:setRetention), never on a plain write.
   prune(now) {
+    if (this.readOnly) return 0;
     const removed = prune(this.data, this.months(), now);
     if (removed.length) removeCovers(this.library, removed, this.data.prints);
     return removed.length;
@@ -52,14 +58,18 @@ class Output {
   // merge every live record of this cloud print into it (keeps their keys as aliases)
   foldLive(c) { return foldLive(this.data.prints, c); }
   write(throttle = false) {
+    if (this.readOnly) { this.pending = false; return; }
     if (throttle && Date.now() - this.lastWrite < 15000) { this.pending = true; return; }
     this.data.helper.written = nowIso();
     this.lastWrite = Date.now(); this.pending = false;
     try {
-      this.prune();
       this.store.write(this.file, this.data);
       this.onWrite && this.onWrite();
-    } catch (e) { console.error('write failed', e); }
+    } catch (e) {
+      // the store refused to replace a file it can't open: stop writing for this run
+      if (e && e.code === 'HISTORY_READONLY') { this.readOnly = true; if (!READ_ONLY.includes(this.state)) this.state = 'refused'; console.error('history is read-only:', e.message); return; }
+      console.error('write failed', e);
+    }
   }
   flush() { if (this.pending) this.write(); }
 }
@@ -325,6 +335,12 @@ class Engine {
     }
     this.logFile = path.join(cfg.library, '.shelf', 'sync.log');
     try { fs.mkdirSync(path.dirname(this.logFile), { recursive: true }); } catch { }
+    if (out.readOnly) this.log(`history: the saved history can't be opened now (${out.state}); it is left untouched and nothing is written to it this run`);
+    // the 3-month default of a new install must not cut a history that already holds older prints
+    {
+      const c = this.getConfig();
+      if (settleHistoryMonths(c.options, out.data.prints)) { this.saveConfig && this.saveConfig(c); this.log('history: the saved history has older prints, so the period is "everything" (change it in Settings)'); }
+    }
     if (out.state === 'unreadable') this.log('history: the saved history could not be opened; starting fresh' + (cfg.cloud?.token ? ', pulling it from Bambu Cloud again' : ''));
     this.log(`engine start: mode=${cfg.mode} printers=${(cfg.printers || []).map((p) => `${p.name}[${p.ip ? 'ip' : '-'}${p.access_code ? '+code' : ''}]`).join(' ')} cloud=${cfg.cloud?.token ? 'yes' : 'no'}`);
     out.setHelper({ lastError: '', needsLogin: false, stopped: null });

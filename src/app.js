@@ -407,11 +407,25 @@ async function rescan(first, quiet) {
   syncPrints(true);
 }
 
+// what happened to the saved history file, told once each (app/history-store.js keeps it safe; this only explains)
+const HIST_TOLD = new Set();
+function histNotice(reset, state, restorable, encrypted) {
+  const once = (k, msg) => { if (HIST_TOLD.has(k)) return; HIST_TOLD.add(k); toast(msg, true); };
+  const kind = (reset && reset.kind) || '';
+  // the saved history couldn't be opened here (another computer, a reinstall): it was set aside, not overwritten
+  if (kind === 'aside' || (reset && !kind)) toast(_t`לא הצלחנו לפתוח את היסטוריית ההדפסות השמורה (היא הוצפנה במחשב אחר או לפני התקנה מחדש). הקובץ נשמר בצד בשם ${reset.name}, וההיסטוריה נבנית מחדש מהענן של Bambu.`, true);
+  if (kind === 'locked' || state === 'locked') once('locked', _t('לא הצלחנו לפתוח את מפתח ההצפנה של היסטוריית ההדפסות (אולי נלחץ „דחה” בבקשת הגישה למחזיק המפתחות). ההיסטוריה השמורה לא נמחקה ולא שונתה, אבל עד שהמפתח ייפתח הדפסות חדשות לא יישמרו בה. ננסה שוב בהפעלה הבאה, או עכשיו מההגדרות ← היסטוריית ההדפסות.'));
+  if (kind === 'conflict' || state === 'conflict') once('conflict', _t('נראה שמחשב אחר משתמש באותה תיקיית מודלים עם מפתח הצפנה משלו: ההיסטוריה שבה לא נפתחת כאן, והיא כבר הועברה הצידה כמה פעמים לאחרונה. כדי לא לדרוס אותה, PrintLog לא כותב אליה במחשב הזה. אפשר להתחיל כאן היסטוריה חדשה מההגדרות ← היסטוריית ההדפסות.'));
+  if (kind === 'stuck' || state === 'stuck') once('stuck', _t('לא הצלחנו לפתוח את היסטוריית ההדפסות השמורה, וגם לא להעביר אותה הצידה. כדי לא לדרוס אותה, PrintLog לא כותב אליה. העבר את הקובץ printer-sync.json מהתיקייה ‎.shelf‎ שבתיקיית המודלים למקום אחר, ואז הפעל מחדש את PrintLog.'));
+  if (state === 'refused') once('refused', _t('קובץ היסטוריית ההדפסות הוחלף בקובץ שלא נפתח כאן, ולכן PrintLog לא כותב אליו עכשיו. הפעל מחדש את PrintLog.'));
+  if (restorable && restorable.length) once('restore', _t`נמצאה היסטוריית הדפסות ישנה שאפשר לשחזר (${restorable[0].prints} הדפסות). אפשר לשחזר אותה מההגדרות ← היסטוריית ההדפסות.`);
+  if (encrypted) once('encrypted', _t('היסטוריית ההדפסות מוצפנת על ידי אפליקציית PrintLog במחשב, ואפשר לראות אותה רק שם.'));
+}
+
 async function syncPrints(force) {
   if (!lib) return;
-  const { data, changed, reset } = await readSyncFile(lib);
-  // the saved history couldn't be opened here (another computer, a reinstall): it was set aside, not overwritten
-  if (reset) toast(_t`לא הצלחנו לפתוח את היסטוריית ההדפסות השמורה (היא הוצפנה במחשב אחר או לפני התקנה מחדש). הקובץ נשמר בצד בשם ${reset.name}, וההיסטוריה נבנית מחדש מהענן של Bambu.`, true);
+  const { data, changed, reset, state, restorable, encrypted } = await readSyncFile(lib);
+  histNotice(reset, state, restorable, encrypted);
   S.sync = data;
   if (data && (changed || force)) {
     lib.autoMatch = S.autoMatch;
@@ -734,13 +748,24 @@ const MCP_SECTION = (m) => (!m ? '' : `<div class="mcp-sec"><div class="section-
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-mcpcopy ${m.available ? '' : 'disabled'}>${_t('העתק הגדרות')}</button></div>
     ${m.available ? '' : `<div class="hint">${_t('קובץ החיבור חסר בגרסה הזו.')}</div>`}` : ''}</div>`);
 // print history: how long it is kept, and a plain copy (the file itself is encrypted, desktop only)
-const HIST_ROWS = (st) => (native && native.history ? `<div class="section-title">${_t('היסטוריית ההדפסות')}</div>
+// the saved history can't be opened (or an older one can be restored): what the user can do about it
+const HIST_STATUS = (hs) => {
+  if (!hs) return '';
+  const row = (text, btns) => `<div class="hint" style="margin:0 0 8px">${text}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px">${btns}</div>`;
+  if (hs.state === 'locked') return row(_t('מפתח ההצפנה של ההיסטוריה לא נפתח במחשב הזה (מחזיק המפתחות סירב או נעול). ההיסטוריה השמורה לא שונתה, והדפסות חדשות לא נשמרות בה עד שהמפתח ייפתח.'), `<button class="btn small" data-histretry>${_t('נסה שוב')}</button><button class="btn small" data-histnewkey>${_t('צור מפתח חדש')}</button>`);
+  if (hs.state === 'conflict') return row(_t('ההיסטוריה בתיקייה הזו הוצפנה במחשב אחר, ו-PrintLog לא כותב אליה כאן כדי לא לדרוס אותה.'), `<button class="btn small" data-histfresh>${_t('התחל כאן היסטוריה חדשה')}</button>`);
+  if (hs.state === 'stuck') return row(_t('ההיסטוריה השמורה לא נפתחת ולא הועברה הצידה, ולכן PrintLog לא כותב אליה. העבר את printer-sync.json מהתיקייה ‎.shelf‎ למקום אחר והפעל מחדש.'), '');
+  if (hs.restorable && hs.restorable.length) return hs.restorable.map((r) => row(_t`נמצאה היסטוריה ישנה שהועברה הצידה (${r.name}, ${r.prints} הדפסות), ואפשר לפתוח אותה במחשב הזה.`, `<button class="btn small" data-histrestore="${esc(r.name)}">${_t('שחזר אותה')}</button>`)).join('');
+  return '';
+};
+const HIST_ROWS = (st, hs) => (native && native.history ? `<div class="section-title">${_t('היסטוריית ההדפסות')}</div>${HIST_STATUS(hs)}
     <div class="field" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px"><label style="margin:0">${_t('לשמור הדפסות מ-')}</label><select class="inp" id="ohistkeep" style="width:auto">${[[3, _t('3 החודשים האחרונים')], [6, _t('6 החודשים האחרונים')], [12, _t('השנה האחרונה')], [0, _t('כל הזמן')]].map(([k, l]) => `<option value="${k}" ${(+st.options.historyMonths || 0) === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small" data-histexport>${I.download}${_t('ייצא היסטוריה')}</button></div>
     <div class="hint">${_t('ההיסטוריה נשמרת מוצפנת במחשב הזה. „ייצא היסטוריה” שומר עותק לא מוצפן (JSON ו-CSV) במקום שתבחר, לגיבוי או למעבר למחשב אחר. הדפסות ישנות יוצאות רק מההיסטוריה: המודלים והטיימלפסים נשארים.')}</div>` : '');
 async function nativeSettings() {
   let st = await native.sync.getState();
   let gd = await native.gdrive.status().catch(() => null);
   let mcp = native.mcp ? await native.mcp.get().catch(() => null) : null;
+  let histSt = native.history && native.history.status ? await native.history.status().catch(() => null) : null;
   let login = { step: 'form', msg: '' };
   let printers = (st.printers || []).map((p) => ({ ...p }));
   const box = document.createElement('div');
@@ -806,7 +831,7 @@ async function nativeSettings() {
     <div class="hint">קבצים שהצליחו אפשר להעלות ל-Drive ולמחוק מהמחשב (בטאב „הדפסות שהצליחו”, או מתוך קובץ). הם ממשיכים להופיע עם ☁ ונפתחים כרגיל. בחלון של Google חשוב לסמן את התיבה של Google Drive. PrintLog רואה ב-Drive רק את הקבצים שהוא עצמו העלה, ולא נוגע בהגדרות של Google Drive במחשב.</div>
     ${st.archiveDir ? _t`<div class="acct" style="margin-top:6px"><span>תיקיית ארכיון מקומית: <b class="ltr mono">${esc(st.archiveDir)}</b></span><button class="btn small ghost" data-cleararchive>הסר</button></div>` : ''}
     <div class="acct" style="margin-top:10px">${st.libraryInternal ? _t`<span>תצוגת ענן בלבד, בלי תיקייה משלך</span><button class="btn small" data-changelib>בחר תיקיית מודלים</button>` : _t`<span>תיקיית המודלים: <b class="ltr mono">${esc(st.library || '')}</b></span><button class="btn small" data-changelib>החלף תיקייה</button>`}</div>
-    ${HIST_ROWS(st)}
+    ${HIST_ROWS(st, histSt)}
     <div class="actions" style="margin-top:16px"><button class="btn primary" data-save>שמור</button><button class="btn" data-close>סגור</button><span style="margin-inline-start:auto;color:var(--ink3);font-size:12px;align-self:center">גרסה ${esc(st.version || '')}</span>${S.updateAvail ? _t`<button class="btn small upd-btn" data-doupd>עדכן לגרסה ${esc(S.updateAvail.latest)}</button>` : _t`<button class="btn small ghost" data-checkupd>בדוק עדכונים</button>`}</div>
     ${native.wipe ? _t`<div class="hint" style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">רוצה להסיר את PrintLog לגמרי? <button class="btn small ghost danger" data-wipe>מחק את כל הנתונים של PrintLog</button></div>` : ''}
   </div>`;
@@ -938,6 +963,36 @@ async function nativeSettings() {
       const info = await native.pickFolder();
       if (info) location.reload();
       return;
+    }
+    if (t.closest('[data-histretry]')) {
+      histSt = await native.history.retry().catch(() => histSt);
+      toast(histSt && histSt.state === 'locked' ? _t('המפתח עדיין לא נפתח') : _t('ההיסטוריה נפתחה'), histSt && histSt.state === 'locked');
+      draw(); syncPrints(true); return;
+    }
+    if (t.closest('[data-histnewkey]')) {
+      const ok = await dialog(_t('ליצור מפתח הצפנה חדש?'), _t('המפתח הנוכחי יישמר בצד ולא יימחק. ההיסטוריה השמורה תועבר הצידה (לא תימחק) ותיבנה מחדש מהענן של Bambu. אם המפתח הישן ייפתח בעתיד, אפשר יהיה לשחזר אותה.'), [{ label: _t('צור מפתח חדש'), value: 'yes', primary: true }, { label: _t('ביטול'), value: false }]);
+      if (ok !== 'yes') return;
+      const r = await native.history.newKey().catch((err) => ({ ok: false, error: err && err.message }));
+      if (!r || !r.ok) { toast(_t('השמירה נכשלה: ') + ((r && r.error) || ''), true); return; }
+      histSt = r; draw(); syncPrints(true); return;
+    }
+    if (t.closest('[data-histfresh]')) {
+      const ok = await dialog(_t('להתחיל כאן היסטוריה חדשה?'), _t('הקובץ הנוכחי יועבר הצידה (לא יימחק), וההיסטוריה תיבנה מחדש מהענן של Bambu. אם מחשב אחר משתמש באותה תיקייה, הוא לא יוכל לפתוח את ההיסטוריה החדשה: עדיף שלכל מחשב תהיה תיקיית מודלים משלו.'), [{ label: _t('התחל היסטוריה חדשה'), value: 'yes', primary: true }, { label: _t('ביטול'), value: false }]);
+      if (ok !== 'yes') return;
+      const r = await native.history.startFresh().catch(() => null);
+      if (!r || !r.ok) { toast(_t('השמירה נכשלה'), true); return; }
+      histSt = r; draw(); syncPrints(true); return;
+    }
+    const rb = t.closest('[data-histrestore]');
+    if (rb) {
+      const name = rb.dataset.histrestore;
+      const ok = await dialog(_t('לשחזר את ההיסטוריה הישנה?'), _t('ההדפסות מהקובץ הישן יתווספו להיסטוריה הנוכחית. שום הדפסה לא נמחקת, והקובץ הישן נשאר בתיקייה ‎.shelf‎.'), [{ label: _t('שחזר'), value: 'yes', primary: true }, { label: _t('ביטול'), value: false }]);
+      if (ok !== 'yes') return;
+      const r = await native.history.restore(name).catch((err) => ({ ok: false, error: err && err.message }));
+      if (!r || !r.ok) { toast(_t('השחזור נכשל: ') + ((r && r.error) || ''), true); return; }
+      toast(_t`ההיסטוריה שוחזרה (${r.added} הדפסות נוספו)`);
+      histSt = await native.history.status().catch(() => null);
+      draw(); syncPrints(true); return;
     }
     if (t.closest('[data-histexport]')) {
       const r = await native.history.export().catch((err) => ({ ok: false, error: err && err.message }));

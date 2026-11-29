@@ -261,9 +261,7 @@ function writeMcpHistory() {
   try {
     const d = currentHistory() || {};
     const copy = { prints: d.prints || [], printers: d.printers || {}, timelapseUnmatched: d.timelapseUnmatched || [] };
-    const tmp = MCP_HISTORY() + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(copy), { mode: 0o600 });
-    fs.renameSync(tmp, MCP_HISTORY());
+    historyStore.writePrivate(MCP_HISTORY(), JSON.stringify(copy)); // owner-only (0600) even over a leftover tmp
   } catch (e) { console.error('mcp history copy failed', e.message); }
 }
 function setMcp(on) {
@@ -297,7 +295,10 @@ ipcMain.handle('sync:setConfig', (_e, patch) => {
     const old = Object.fromEntries(c.printers.map((p) => [p.serial, p]));
     c.printers = patch.printers.filter((p) => p.serial).map((p) => ({ ...(old[p.serial] || {}), ...p }));
   }
-  if (patch.options) c.options = { ...c.options, ...patch.options };
+  if (patch.options) {
+    // the history period changes only through history:setRetention (which asks the user first)
+    c.options = { ...c.options, ...historyStore.stripHistoryOptions(patch.options) };
+  }
   saveCfg(c);
   if (patch.options && patch.options.lang && patch.options.lang !== getLang()) { setLang(patch.options.lang); setAppMenu(); }
   applyLogin();
@@ -370,7 +371,7 @@ ipcMain.handle('app:wipe', async (_e, { withLibraryData } = {}) => {
   try { await require('electron').session.defaultSession.clearStorageData(); } catch { }
   const ud = app.getPath('userData');
   // remove what we can now; the rest (files Chromium still holds open) right after the app exits
-  for (const n of ['config.json', 'mcp.json', 'library', 'gdrive-cache']) { try { fs.rmSync(path.join(ud, n), { recursive: true, force: true }); } catch { } }
+  for (const n of ['config.json', 'mcp.json', 'mcp-history.json', 'mcp-history.json.tmp', 'library', 'gdrive-cache']) { try { fs.rmSync(path.join(ud, n), { recursive: true, force: true }); } catch { } }
   const { spawn } = require('child_process');
   if (process.platform === 'win32') spawn('cmd.exe', ['/c', `ping -n 3 127.0.0.1 >nul & rmdir /s /q "${ud}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   else spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done; rm -rf "${ud}"`], { detached: true, stdio: 'ignore' }).unref();
@@ -456,10 +457,44 @@ ipcMain.handle('history:read', (_e, since) => {
   const f = libHistoryFile();
   if (!f) return null;
   let mtime = histMtime(f);
-  if (since != null && mtime && mtime === since) return { unchanged: true, mtime, reset: history.takeReset() };
+  if (since != null && mtime && mtime === since) return { unchanged: true, mtime, reset: history.takeReset(), ...histStatus() };
   const r = history.read(f);
   mtime = histMtime(f); // a plain file was just rewritten encrypted
-  return { data: r.data, mtime, reset: history.takeReset() };
+  return { data: r.data, mtime, reset: history.takeReset(), ...histStatus(r.state) };
+});
+// what the window shows about the history file: read-only (and why), and set-aside files a key here can open
+function histStatus(state) {
+  const st = (engine && engine.out && engine.out.state) || state || '';
+  const readOnly = !!(engine && engine.out ? engine.out.readOnly : ['locked', 'stuck', 'conflict', 'refused'].includes(st));
+  let restorable = [];
+  try { restorable = readOnly ? [] : history.restorable(cfg().library); } catch { }
+  return { state: st, readOnly, restorable };
+}
+ipcMain.handle('history:status', () => histStatus());
+// the keychain said no (or was locked): ask it again
+ipcMain.handle('history:retry', () => { history.retry(); engine.start(); writeMcpHistory(); return histStatus(); });
+// the key can't be opened at all: the user chose to make a new one (the old one is kept beside it)
+ipcMain.handle('history:newKey', () => { try { history.newKey(); } catch (e) { return { ok: false, error: e.message }; } engine.start(); writeMcpHistory(); return { ok: true, ...histStatus() }; });
+// set aside lately again and again (another computer): the user chose to start a new history here anyway
+ipcMain.handle('history:startFresh', () => {
+  const c = cfg();
+  if (!c.library) return { ok: false };
+  engine.stop();
+  const r = history.startFresh(c.library);
+  engine.start(); writeMcpHistory();
+  return { ok: r.state === 'unreadable', name: r.setAside ? path.basename(r.setAside) : '', ...histStatus() };
+});
+// bring back a set-aside history that a key on this computer opens (merged with the current one; the UI asked)
+ipcMain.handle('history:restore', (_e, name) => {
+  const c = cfg();
+  if (!c.library) return { ok: false };
+  const running = !!(engine && engine.out);
+  if (running) engine.stop();
+  let r;
+  try { r = history.restore(c.library, String(name || '')); } catch (e) { r = { ok: false, error: e.message }; }
+  if (running || r.ok) engine.start();
+  writeMcpHistory();
+  return r;
 });
 const validMonths = (m) => (historyStore.RETENTION.includes(+m) ? +m : null);
 ipcMain.handle('history:retentionPreview', (_e, months) => {
@@ -472,6 +507,7 @@ ipcMain.handle('history:setRetention', (_e, months) => {
   if (m == null) return { ok: false };
   const c = cfg();
   c.options.historyMonths = m;
+  delete c.options.historyMonthsAuto; // the user chose it
   saveCfg(c);
   let removed = 0;
   if (engine && engine.out) { removed = engine.out.prune(); if (removed) engine.out.write(); }
@@ -480,10 +516,14 @@ ipcMain.handle('history:setRetention', (_e, months) => {
     const r = history.read(f);
     if (r.data) {
       const gone = historyStore.prune(r.data, m);
-      if (gone.length) { historyStore.removeCovers(c.library, gone, r.data.prints); history.write(f, r.data); }
+      if (gone.length) {
+        try { history.write(f, r.data); } catch (e) { return { ok: false, error: e.message }; }
+        historyStore.removeCovers(c.library, gone, r.data.prints);
+      }
       removed = gone.length;
     }
   }
+  writeMcpHistory();
   if (removed) console.log(`[${new Date().toISOString()}] history: period ${m || 'all'} months, ${removed} old record(s) removed`);
   return { ok: true, removed };
 });
@@ -494,8 +534,8 @@ ipcMain.handle('history:export', async () => {
   const r = await dialog.showSaveDialog(win, { title: _t('ייצוא היסטוריית ההדפסות'), defaultPath: `printlog-history-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return null;
   try {
-    const json = /\.json$/i.test(r.filePath) ? r.filePath : r.filePath + '.json';
-    const csv = json.replace(/\.json$/i, '.csv');
+    // the dialog confirmed only the .json: an existing .csv beside it (or a .json named here) gets " (2)"
+    const { json, csv } = historyStore.exportPaths(r.filePath);
     fs.writeFileSync(json, JSON.stringify(historyStore.exportJson(d), null, 1));
     fs.writeFileSync(csv, historyStore.toCsv(prints));
     return { ok: true, path: json, csv, count: prints.length };
@@ -607,7 +647,8 @@ app.whenReady().then(() => {
   const c0 = cfg();
   if (!c0.options.lang) { c0.options.lang = HAD_CFG || /^(he|iw)\b/i.test(app.getLocale()) ? 'he' : 'en'; saveCfg(c0); }
   // history period: 3 months on a new install; an existing user keeps everything until they choose otherwise
-  if (c0.options.historyMonths == null) { c0.options.historyMonths = HAD_CFG ? 0 : 3; saveCfg(c0); }
+  // (the engine turns the new-install 3 months into "everything" when the history already holds older prints)
+  if (c0.options.historyMonths == null) { c0.options.historyMonths = HAD_CFG ? 0 : 3; if (!HAD_CFG) c0.options.historyMonthsAuto = true; saveCfg(c0); }
   setLang(c0.options.lang);
   setAppMenu();
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'PrintLog', applicationVersion: app.getVersion() });
