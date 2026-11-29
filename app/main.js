@@ -9,6 +9,7 @@ const makerworld = require('./makerworld');
 const studio = require('./studio');
 const { _t, setLang, getLang } = require('./i18n');
 const historyStore = require('./history-store');
+const paths = require('./paths');
 
 // Internal name stays 'Model Shelf' on purpose: settings and the encrypted Bambu sign-in are
 // stored under it, so renaming the app (now PrintLog) keeps them. Shown name comes from productName.
@@ -70,7 +71,7 @@ ipcMain.handle('fs:stat', async (_e, rel) => {
   try { const s = await fs.promises.stat(resolveRel(rel)); return { size: s.size, mtime: Math.round(s.mtimeMs), dir: s.isDirectory() }; } catch { return null; }
 });
 // the history file is encrypted: the window reads it through history:read, and never writes it
-const isHistoryFile = (p) => cfg().library && path.dirname(p) === path.join(cfg().library, '.shelf') && path.basename(p).startsWith(historyStore.FILE);
+const isHistoryFile = (p) => paths.isHistoryFile(cfg().library, p);
 ipcMain.handle('fs:read', async (_e, rel) => {
   if (String(rel).startsWith('@gdrive/')) return gdriveRead(rel);
   if (isHistoryFile(resolveRel(rel))) throw new Error('use history:read');
@@ -103,6 +104,7 @@ ipcMain.handle('archive:move', async (_e, rel) => {
   if (!cfg().options.archiveDir) throw new Error(_t('לא נבחרה תיקיית ארכיון'));
   if (String(rel).startsWith('@archive')) return rel;
   const src = resolveRel(rel);
+  if (isHistoryFile(src)) throw new Error('the history file is moved by the app only');
   const dst = resolveRel('@archive/' + rel);
   await fs.promises.mkdir(path.dirname(dst), { recursive: true });
   let target = dst;
@@ -120,13 +122,14 @@ ipcMain.handle('archive:move', async (_e, rel) => {
 ipcMain.handle('fs:remove', async (_e, rel) => {
   const p = resolveRel(rel);
   // only the app's own data folder may be deleted from - never the user's models
-  if (!p.includes(path.sep + '.shelf' + path.sep)) throw new Error('refusing to delete outside .shelf');
+  if (isHistoryFile(p)) throw new Error('the history file is removed by the app only');
+  if (!paths.isRemovable(cfg().library, p)) throw new Error('refusing to delete outside .shelf');
   await fs.promises.rm(p, { recursive: true, force: true });
 });
 
 /* ---------------- duplicates view: hash, show in folder, move to the system trash */
 // a model file of the user's in the library folder (not PrintLog's own .shelf data, the archive or Drive)
-const isUserModel = (rel) => { rel = String(rel || ''); return !rel.startsWith('@') && /\.(stl|3mf)$/i.test(rel) && !rel.split('/').includes('.shelf'); };
+const isUserModel = (rel) => paths.isUserModel(cfg().library, rel);
 ipcMain.handle('fs:hash', (_e, rel) => new Promise((res, rej) => {
   if (!isUserModel(rel)) return rej(new Error('not a library model file'));
   const h = require('crypto').createHash('sha256');

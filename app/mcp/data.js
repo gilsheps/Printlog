@@ -90,13 +90,20 @@ const statusOf = (p) => STATUS[p.result] || 'unknown';
 const ids = (p) => [p.key, ...(Array.isArray(p.aliasKeys) ? p.aliasKeys : [])].filter(Boolean).map(String);
 const findPrint = (h, id) => h.prints.find((p) => ids(p).includes(String(id || '').trim()));
 const tlDir = (library) => path.join(library, '.shelf', 'timelapse');
+// a regular file (not a symlink) whose real location, after any linked folders, is inside the timelapse folder
+function realFileIn(dir, p) {
+  try {
+    if (!fs.lstatSync(p).isFile()) return false;
+    return fs.realpathSync(p).startsWith(fs.realpathSync(dir) + path.sep);
+  } catch { return false; }
+}
 // a print's linked timelapse -> absolute path, only when it is a file inside .shelf/timelapse that is on disk now
 function timelapseFile(library, rel) {
   if (typeof rel !== 'string' || !rel) return null;
   const dir = tlDir(library);
   const p = path.resolve(library, '.shelf', ...rel.split('/').filter(Boolean));
   if (!p.startsWith(dir + path.sep) || !VIDEO.test(p)) return null;
-  try { return fs.statSync(p).isFile() ? p : null; } catch { return null; }
+  return realFileIn(dir, p) ? p : null;
 }
 function summary(p, library) {
   const s = {
@@ -180,7 +187,7 @@ function listTimelapses(h, library) {
   for (const n of names.sort()) {
     const f = path.join(tlDir(library), n);
     if (seen.has(f)) continue;
-    try { if (!fs.statSync(f).isFile()) continue; } catch { continue; }
+    if (!realFileIn(tlDir(library), f)) continue;
     unmatched.push({ name: n, file: f, onDisk: true, reason: 'not linked to any print' });
   }
   return clean({ linked, unmatched, note: 'Timelapses exist only for printers PrintLog reaches on the home network (Bambu Cloud has none).' });

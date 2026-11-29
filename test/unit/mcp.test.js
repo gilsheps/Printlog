@@ -102,6 +102,22 @@ assert.strictEqual(r.bytes, 100);
 assert.strictEqual(data.getTimelapse(h, library, 'cloud-102').path, null);
 assert.strictEqual(data.getTimelapse(h, library, 'live-SER2-5').path, null);
 
+// ---- a symlink in .shelf/timelapse that points outside is never followed (file or folder)
+const lib3 = path.join(TMP, 'lib3'), tl3 = path.join(lib3, '.shelf', 'timelapse'), outside = path.join(TMP, 'outside');
+fs.mkdirSync(tl3, { recursive: true }); fs.mkdirSync(outside, { recursive: true });
+fs.writeFileSync(path.join(outside, 'secret.mp4'), 'secret');
+let canLink = true;
+try { fs.symlinkSync(path.join(outside, 'secret.mp4'), path.join(tl3, 'link.mp4')); fs.symlinkSync(outside, path.join(tl3, 'sub'), 'dir'); } catch { canLink = false; } // Windows without the symlink right
+if (canLink) {
+  const h3 = { prints: [{ key: 'a', timelapse: 'timelapse/link.mp4' }, { key: 'b', timelapse: 'timelapse/sub/secret.mp4' }], printers: {}, timelapseUnmatched: [] };
+  assert.strictEqual(data.getTimelapse(h3, lib3, 'a').path, null, 'symlinked file followed');
+  assert.strictEqual(data.getTimelapse(h3, lib3, 'b').path, null, 'symlinked folder followed');
+  assert.strictEqual(data.getPrint(h3, lib3, 'a').timelapsePath, null);
+  const t3 = data.listTimelapses(h3, lib3);
+  assert.deepStrictEqual(t3.linked, []);
+  assert.ok(!JSON.stringify(t3).includes('secret.mp4') && !JSON.stringify(t3).includes('link.mp4'), 'a symlink is listed');
+}
+
 // ---- an encrypted (not plain JSON) history: a clear error, no crash
 const lib2 = path.join(TMP, 'lib2');
 fs.mkdirSync(path.join(lib2, '.shelf'), { recursive: true });
