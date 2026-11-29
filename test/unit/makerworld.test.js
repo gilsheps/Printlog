@@ -88,7 +88,15 @@ const fakeFetch = (total, status = 200) => async (url) => {
   assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_8' } }, { fetchImpl: fakeFetch(1, 503) }), { ok: false, code: 'http', status: 503, profileUrl: 'https://makerworld.com/en/@user_8' });
   assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_77' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@user_77' });
   assert.deepStrictEqual(await mw.mine({ options: { mwProfile: 'user_9' } }, { fetchImpl: async () => { throw new Error('ECONNRESET'); } }), { ok: false, code: 'network', profileUrl: 'https://makerworld.com/en/@user_9' });
+  // the profile button: a pasted handle wins over @user_<uid>, which is a 404 for users who picked a handle
+  const who = { uid: '5', region: 'global' };
+  assert.strictEqual(mw.profileLink({ options: {} }, who), 'https://makerworld.com/en/@user_5');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'https://makerworld.com/en/@3dsheps/upload' } }, who), 'https://makerworld.com/en/@3dsheps');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'https://makerworld.com.cn/zh/@abc' } }, who), 'https://makerworld.com.cn/zh/@abc');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'user_42' } }, who), 'https://makerworld.com/en/@user_42');
+  assert.strictEqual(mw.profileLink({ options: { mwProfile: 'not a link' } }, who), 'https://makerworld.com/en/@user_5');
+  assert.deepStrictEqual(await mw.mine({ cloud: { token: 't', user: 'u_66', region: 'global' }, options: { mwProfile: '@maker' } }, { fetchImpl: fakeFetch(1, 403) }), { ok: false, code: 'http', status: 403, profileUrl: 'https://makerworld.com/en/@maker' });
   assert.deepStrictEqual(await mw.mine({}), { ok: false, code: 'no-user' });
-  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: '@gilsheps' } }), { ok: false, code: 'custom-handle' });
+  assert.deepStrictEqual(await mw.mine({ options: { mwProfile: '@gilsheps' } }), { ok: false, code: 'custom-handle', profileUrl: 'https://makerworld.com/en/@gilsheps' });
   console.log('makerworld ok');
 })().catch((e) => { console.error(e); process.exit(1); });

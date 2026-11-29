@@ -111,7 +111,7 @@ const LANG_ROW = () => `<div class="field" style="display:flex;align-items:cente
 // which screen the app opens on
 const START_ROW = (cur) => `<div class="field" style="display:flex;align-items:center;gap:10px;margin:0 0 8px"><label style="margin:0">${_t('מסך פתיחה')}</label><select class="inp" id="ostart" style="width:auto">${[['last', _t('המסך האחרון שהיה פתוח')], ['ok', _t('הדפסות שהצליחו')], ['history', _t('כל ההדפסות')], ['all', _t('כל הקבצים')], ['printer', _t('מסך המדפסת')], ...(native && native.makerworld ? [['mine', _t('המודלים שלי ב-MakerWorld')]] : [])].map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
 // fallback when not signed in to Bambu: the user's MakerWorld profile link, so "My MakerWorld models" knows who they are
-const MW_ROW = (cur) => (native && native.makerworld ? `<div class="field" style="margin:0 0 8px"><label>${_t('פרופיל MakerWorld')}</label><input class="inp ltr" id="omwprof" value="${esc(cur || '')}" placeholder="https://makerworld.com/en/@user_…"><div class="hint">${_t('צריך רק אם לא התחברת לחשבון Bambu: הקישור לפרופיל שלך ב-MakerWorld, כדי להציג את המודלים שפרסמת.')}</div></div>` : '');
+const MW_ROW = (cur) => (native && native.makerworld ? `<div class="field" style="margin:0 0 8px"><label>${_t('פרופיל MakerWorld')}</label><input class="inp ltr" id="omwprof" value="${esc(cur || '')}" placeholder="https://makerworld.com/en/@user_…"><div class="hint">${_t('הקישור לפרופיל שלך ב-MakerWorld. צריך אם לא התחברת לחשבון Bambu, או אם יש לך שם פרופיל משלך (makerworld.com/en/@השם).')}</div></div>` : '');
 
 function toast(msg, err) {
   const t = document.createElement('div');
@@ -1996,7 +1996,10 @@ function renderMine() {
     <div style="margin-top:10px"><button class="btn" data-mwlogin>${_t('התחבר ל-Bambu בהגדרות')}</button></div>`);
   if (!r.ok) {
     if (r.code === 'no-user') g.innerHTML = who(_t('צריך לדעת מי אתה ב-MakerWorld'), _t('התחבר לחשבון Bambu בהגדרות, או הדבק כאן את הקישור לפרופיל שלך ב-MakerWorld:'));
-    else if (r.code === 'custom-handle') g.innerHTML = who(_t('עוד אי אפשר לזהות שם פרופיל מותאם אישית'), _t('התחבר לחשבון Bambu בהגדרות, או הדבק את הקישור לפרופיל שמסתיים ב-@user_ ומספר:'));
+    else if (r.code === 'custom-handle') {
+      g.innerHTML = who(_t('עוד אי אפשר לזהות שם פרופיל מותאם אישית'), _t('התחבר לחשבון Bambu בהגדרות, או הדבק את הקישור לפרופיל שמסתיים ב-@user_ ומספר:'));
+      if (r.profileUrl) $('.mwstate', g).insertAdjacentHTML('beforeend', `<div style="margin-top:10px"><button class="btn" data-mwurl="${esc(r.profileUrl)}">${I.ext}${_t('פתח את הפרופיל שלי ב-MakerWorld')}</button></div>`);
+    }
     else {
       // the server answered but refused (4xx, e.g. Cloudflare's 403): not the user's internet. The profile page
       // still opens in the browser, so offer that instead of a dead end.
@@ -2004,7 +2007,9 @@ function renderMine() {
       const open = r.profileUrl ? `<button class="btn primary" data-mwurl="${esc(r.profileUrl)}">${I.ext}${_t('פתח את הפרופיל שלי ב-MakerWorld')}</button> ` : '';
       g.innerHTML = box(`<b>${refused ? _t('MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה') : _t('לא הצלחנו להגיע ל-MakerWorld')}</b>
         <div>${refused ? (r.profileUrl ? _t('אפשר לראות אותם בדף הפרופיל שלך בדפדפן.') : _t('נסה שוב מאוחר יותר.')) : _t('בדוק את החיבור לאינטרנט ונסה שוב.')}${r.status ? ` (${esc(r.status)})` : ''}</div>
-        <div style="margin-top:12px">${open}<button class="btn" data-mwrefresh>${I.refresh}${_t('נסה שוב')}</button></div>`);
+        <div style="margin-top:12px">${open}<button class="btn" data-mwrefresh>${I.refresh}${_t('נסה שוב')}</button></div>
+        ${r.profileUrl ? `<div style="margin-top:16px">${_t('הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):')}</div>
+        <div class="mwform"><input class="inp ltr" id="mwprof" value="${esc(S.mwProfile || '')}" placeholder="https://makerworld.com/en/@…"><button class="btn" data-mwsave>${_t('שמור')}</button></div>` : ''}`);
     }
     const inp = $('#mwprof', g);
     if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') saveMwProfile(inp.value); };

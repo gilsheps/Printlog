@@ -534,7 +534,7 @@
  "המודלים שלי ב-MakerWorld": "My MakerWorld models",
  "המודלים שלי": "My models",
  "פרופיל MakerWorld": "MakerWorld profile",
- "צריך רק אם לא התחברת לחשבון Bambu: הקישור לפרופיל שלך ב-MakerWorld, כדי להציג את המודלים שפרסמת.": "Only needed if you are not signed in to Bambu: your MakerWorld profile link, so we can show the models you published.",
+ "הקישור לפרופיל שלך ב-MakerWorld. צריך אם לא התחברת לחשבון Bambu, או אם יש לך שם פרופיל משלך (makerworld.com/en/@השם).": "Your MakerWorld profile link. Needed if you are not signed in to Bambu, or if you picked your own profile name (makerworld.com/en/@yourname).",
  "מודלים": "models",
  "פתח את הפרופיל": "Open profile",
  "רענן": "Refresh",
@@ -686,5 +686,6 @@
  "פתח את הפרופיל שלי ב-MakerWorld": "Open my MakerWorld profile",
  "MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה": "MakerWorld isn't letting the app load your models right now",
  "אפשר לראות אותם בדף הפרופיל שלך בדפדפן.": "You can see them on your profile page in the browser.",
- "נסה שוב מאוחר יותר.": "Try again later."
+ "נסה שוב מאוחר יותר.": "Try again later.",
+ "הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):": "The button doesn't open your profile? Paste your profile link here (like makerworld.com/en/@yourname):"
 }

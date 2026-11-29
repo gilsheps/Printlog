@@ -61,6 +61,15 @@ async function whoAmI(cfg, { fetchImpl } = {}) {
 
 const modelUrl = (id, slug, region) => `${SITE[reg(region)]}/models/${id}${slug ? '-' + slug : ''}`;
 const profileUrl = (uid, region) => `${SITE[reg(region)]}/@user_${uid}`;
+// The profile page to open. @user_<uid> is a 404 once a user picked a handle (makerworld.com/en/@3dsheps), and
+// neither the API nor the account tells us the handle, so a profile the user pasted in settings wins.
+function profileLink(cfg, who) {
+  const s = String((cfg && cfg.options && cfg.options.mwProfile) || '').trim();
+  const p = parseProfile(s);
+  const region = /makerworld\.com\.cn/i.test(s) ? 'china' : /makerworld\.com/i.test(s) ? 'global' : who.region;
+  if (p && p.custom) return `${SITE[reg(region)]}/@${encodeURIComponent(p.custom)}`;
+  return profileUrl(typeof p === 'string' ? p : who.uid, typeof p === 'string' ? region : who.region);
+}
 
 function mapDesign(h, region) {
   const n = (v) => Number(v) || 0;
@@ -92,12 +101,13 @@ async function mine(cfg, { refresh, fetchImpl } = {}) {
   let link; // the profile page still works in a browser when the API refuses us (e.g. a 403 from Cloudflare)
   try {
     const who = await whoAmI(cfg, { fetchImpl });
+    if (who.code === 'custom-handle') return { ok: false, code: who.code, profileUrl: profileLink(cfg, { region: reg(cfg && cfg.cloud && cfg.cloud.region) }) };
     if (who.code) return { ok: false, code: who.code };
-    link = profileUrl(who.uid, who.region);
+    link = profileLink(cfg, who);
     const key = `${who.uid}|${who.region}`, hit = cache.get(key);
     if (!refresh && hit && Date.now() - hit.fetchedAt < TTL) return { ...hit, source: who.source };
     const { total, hits } = await fetchPublished(who.uid, who.region, { fetchImpl });
-    const res = { ok: true, uid: who.uid, source: who.source, region: who.region, profileUrl: profileUrl(who.uid, who.region), total, fetchedAt: Date.now(), designs: hits.map((h) => mapDesign(h, who.region)) };
+    const res = { ok: true, uid: who.uid, source: who.source, region: who.region, profileUrl: link, total, fetchedAt: Date.now(), designs: hits.map((h) => mapDesign(h, who.region)) };
     cache.set(key, res);
     return res;
   } catch (e) {
@@ -106,4 +116,4 @@ async function mine(cfg, { refresh, fetchImpl } = {}) {
   }
 }
 
-module.exports = { parseProfile, whoAmI, mapDesign, fetchPublished, mine, modelUrl, profileUrl, _cache: cache };
+module.exports = { parseProfile, whoAmI, mapDesign, fetchPublished, mine, modelUrl, profileUrl, profileLink, _cache: cache };

@@ -469,6 +469,7 @@ async function runCloud() {
       const btn = win.locator('#grid [data-mwurl="https://makerworld.com/en/@user_1000001"]');
       await btn.waitFor({ timeout: 10000 });
       assert((await win.locator('#grid [data-mwrefresh]').count()) === 1, 'no retry button');
+      assert((await win.locator('#grid #mwprof').count()) === 1, 'no field for the profile link (the @user_ link is a 404 for users with a handle)');
       const txt = await win.textContent('#grid');
       assert(!/החיבור לאינטרנט/.test(txt), 'still blames the internet connection: ' + txt.trim().slice(0, 120));
       await win.click('#side [data-nav="view"][data-val="ok"]');
