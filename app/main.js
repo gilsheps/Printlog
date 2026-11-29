@@ -128,6 +128,7 @@ ipcMain.handle('lib:useCloud', () => {
   fs.mkdirSync(c.library, { recursive: true });
   if (c.mode === 'off' || !c.mode) c.mode = 'cloud';
   saveCfg(c);
+  if (mcpEnabled()) setMcp(true); // the connector follows the library
   engine.start();
   return libInfo(c);
 });
@@ -143,6 +144,7 @@ ipcMain.handle('lib:pick', async () => {
   c.library = dest;
   c.libraryInternal = false;
   saveCfg(c);
+  if (mcpEnabled()) setMcp(true); // the connector follows the library
   engine.start();
   return { path: c.library, name: path.basename(c.library) };
 });
@@ -213,6 +215,23 @@ ipcMain.handle('gdrive:restore', async (_e, gpath, destRel) => {
   const st = fs.statSync(dst);
   return { path: path.relative(cfg().library, dst).split(path.sep).join('/'), size: st.size, mtime: Math.round(st.mtimeMs) };
 });
+
+/* ---------------- Claude connector (local MCP server, read-only) ---------------- */
+// Off by default. On = a small userData/mcp.json with the library path only; the server
+// (dist/mcp-server.js, started by Claude over stdio) reads it and the .shelf data, never config.json.
+const MCP_FILE = () => path.join(app.getPath('userData'), 'mcp.json');
+const mcpServerPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'mcp-server.js') : path.join(__dirname, '..', 'dist', 'mcp-server.js'));
+const mcpEnabled = () => { try { return JSON.parse(fs.readFileSync(MCP_FILE(), 'utf8')).enabled === true; } catch { return false; } };
+function setMcp(on) {
+  const c = cfg();
+  if (!on || !c.library) { try { fs.rmSync(MCP_FILE(), { force: true }); } catch { } return; }
+  fs.mkdirSync(path.dirname(MCP_FILE()), { recursive: true });
+  fs.writeFileSync(MCP_FILE(), JSON.stringify({ enabled: true, library: c.library }, null, 1), { mode: 0o600 });
+}
+const mcpSetup = () => JSON.stringify({ mcpServers: { printlog: { command: process.execPath, args: [mcpServerPath()], env: { ELECTRON_RUN_AS_NODE: '1', PRINTLOG_USERDATA: app.getPath('userData') } } } }, null, 2);
+ipcMain.handle('mcp:get', () => ({ enabled: mcpEnabled(), available: fs.existsSync(mcpServerPath()), hasLibrary: !!cfg().library }));
+ipcMain.handle('mcp:set', (_e, on) => { setMcp(!!on); return { enabled: mcpEnabled() }; });
+ipcMain.handle('mcp:copySetup', () => { const s = mcpSetup(); require('electron').clipboard.writeText(s); return s; });
 
 const publicState = () => {
   const c = cfg();
@@ -291,7 +310,7 @@ ipcMain.handle('app:wipe', async (_e, { withLibraryData } = {}) => {
   try { await require('electron').session.defaultSession.clearStorageData(); } catch { }
   const ud = app.getPath('userData');
   // remove what we can now; the rest (files Chromium still holds open) right after the app exits
-  for (const n of ['config.json', 'library', 'gdrive-cache']) { try { fs.rmSync(path.join(ud, n), { recursive: true, force: true }); } catch { } }
+  for (const n of ['config.json', 'mcp.json', 'library', 'gdrive-cache']) { try { fs.rmSync(path.join(ud, n), { recursive: true, force: true }); } catch { } }
   const { spawn } = require('child_process');
   if (process.platform === 'win32') spawn('cmd.exe', ['/c', `ping -n 3 127.0.0.1 >nul & rmdir /s /q "${ud}"`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   else spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done; rm -rf "${ud}"`], { detached: true, stdio: 'ignore' }).unref();

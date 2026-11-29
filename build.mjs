@@ -9,3 +9,8 @@ const out = tpl.replace('/*APP*/', () => js);
 fs.mkdirSync('dist', { recursive: true });
 fs.writeFileSync('dist/shelf.html', out);
 console.log('built', (out.length/1024).toFixed(0)+'KB');
+// the local MCP connector for Claude Desktop: one CommonJS file, run by Node or by the app binary with
+// ELECTRON_RUN_AS_NODE=1 (shipped via extraResources, outside app.asar; the SDK is a devDependency only)
+const ver = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+const mcp = await build({ entryPoints: ['app/mcp/cli.js'], bundle: true, minify: true, platform: 'node', format: 'cjs', target: ['node18'], outfile: 'dist/mcp-server.js', legalComments: 'none', define: { __PRINTLOG_VERSION__: JSON.stringify(ver) }, metafile: true });
+console.log('built mcp-server.js', (Object.values(mcp.metafile.outputs)[0].bytes/1024).toFixed(0)+'KB');

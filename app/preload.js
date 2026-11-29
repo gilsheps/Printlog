@@ -51,6 +51,11 @@ contextBridge.exposeInMainWorld('shelfNative', {
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_e, p) => cb(p)),
   openUrl: (url) => ipcRenderer.invoke('app:open', url),
   makerworld: { mine: (o) => ipcRenderer.invoke('mw:mine', o) },
+  mcp: {
+    get: () => ipcRenderer.invoke('mcp:get'),
+    set: (on) => ipcRenderer.invoke('mcp:set', on),
+    copySetup: () => ipcRenderer.invoke('mcp:copySetup'),
+  },
   onOpenSettings: (cb) => ipcRenderer.on('open-settings', () => cb()),
   onSync: (cb) => ipcRenderer.on('sync:updated', () => cb()),
 });

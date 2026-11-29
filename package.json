@@ -11,6 +11,7 @@
     "dist": "npm run app:prepare && electron-builder",
     "dist:mac": "npm run app:prepare && electron-builder --mac",
     "dist:win": "npm run app:prepare && electron-builder --win",
+    "mcpb": "node build.mjs && node build/mcpb.mjs",
     "test:ui": "playwright test -c test/ui/playwright.config.js",
     "test:desktop": "npm run app:prepare && node test/desktop/smoke.test.js",
     "test:live": "node test/live/makerworld.live.js"
@@ -18,6 +19,8 @@
   "author": "Gil Sheps",
   "license": "MIT",
   "devDependencies": {
+    "@anthropic-ai/mcpb": "^2.1.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "1.65.1",
     "acorn": "8.11.3",
     "acorn-walk": "8.3.2",
@@ -25,7 +28,8 @@
     "electron-builder": "^25.1.8",
     "esbuild": "^0.24.0",
     "fflate": "^0.8.2",
-    "three": "^0.169.0"
+    "three": "^0.169.0",
+    "zod": "^4.1.12"
   },
   "productName": "PrintLog",
   "private": true,
@@ -38,6 +42,7 @@
     },
     "files": [
       "app/**/*",
+      "!app/mcp/**",
       "package.json"
     ],
     "mac": {
@@ -92,6 +97,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "dist/mcp-server.js",
+        "to": "mcp-server.js"
       }
     ]
   },
