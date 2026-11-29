@@ -121,7 +121,7 @@ function profile(name, cfg) {
   return { home, userData };
 }
 async function launch(name, prof, extraEnv = {}) {
-  const env = { ...process.env, HOME: prof.home, XDG_CONFIG_HOME: path.join(prof.home, '.config'), PRINTLOG_TEST_USERDATA: prof.userData, ...extraEnv };
+  const env = { ...process.env, HOME: prof.home, XDG_CONFIG_HOME: path.join(prof.home, '.config'), PRINTLOG_TEST_USERDATA: prof.userData, PRINTLOG_STUDIO_DRYRUN: '1', ...extraEnv };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ args: [ROOT, '--no-sandbox'], env, timeout: 45000 });
   const proc = app.process();
@@ -417,6 +417,24 @@ async function runLan(cred) {
       return dims.split('·')[0].trim();
     });
 
+    // ---- Open in Bambu Studio (PRINTLOG_STUDIO_DRYRUN: the main process picks the file but starts nothing)
+    await check('model: "Open in Bambu Studio" on the prints tab picks the library project file', async () => {
+      await nav(win, 'all');
+      const id = await win.evaluate(() => { const L = window.__shelf.lib; return (Object.values(L.data.models).find((m) => m.versions.some((v) => /^phone_stand\.3mf$/.test(v.path))) || {}).id; });
+      if (!id) return 'no 3MF fixture (Python missing): skipped';
+      await win.click(`#grid .card[data-id="${id}"]`);
+      await win.waitForSelector('#modal #info [data-tab="prints"]', { timeout: 5000 });
+      await win.click('#modal #info [data-tab="prints"]');
+      await win.click('#modal #info [data-studio]');
+      await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /Bambu Studio/.test(t.textContent) && /\.3mf/.test(t.textContent)), null, { timeout: 5000 });
+      const t = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => /Bambu Studio/.test(x)));
+      assert(/phone_stand.*\.3mf/.test(t), 'unexpected file: ' + t);
+      assert(/קובץ הפרויקט מהספרייה|project file from the library/.test(t), 'not the library project: ' + t);
+      await win.keyboard.press('Escape');
+      await win.waitForSelector('#modal #stage', { state: 'detached', timeout: 5000 }).catch(() => {});
+      return t.trim();
+    });
+
     // ---- a narrow desktop window
     await check('narrow window 900x700: desktop controls still visible, phone CSS off', async () => {
       await h.size(900, 700);
@@ -460,6 +478,12 @@ async function runCloud() {
   const token = `${b64({ alg: 'none' })}.${b64({ username: 'u_1000001' })}.test`;
   const lib = path.join(TMP, 'cloud-lib');
   makeFixtures(lib);
+  const t20 = new Date(2020, 4, 3, 10, 0, 0).getTime();
+  fs.mkdirSync(path.join(lib, '.shelf'), { recursive: true });
+  fs.writeFileSync(path.join(lib, '.shelf', 'printer-sync.json'), JSON.stringify({ schema: 1, prints: [], timelapseUnmatched: [
+    { serial: '01P00TEST000001', printer: 'Workshop P2S', name: 'video_2020-05-03_10-00-00.mp4', dir: '/timelapse', size: 10, t: t20, reason: 'none' },
+    { serial: '01P00TEST000001', printer: 'Workshop P2S', name: 'video_2020-05-03_12-00-00.mp4', dir: '/usb/timelapse', size: 10, t: t20 + 2 * 3600000, reason: 'several' },
+  ] }));
   const prof = profile('cloud', {
     library: lib, mode: 'cloud', cloud: { email: 'tester@example.com', region: 'global', token },
     printers: [{ serial: '01P00TEST000001', name: 'Workshop P2S', model: 'P2S' }, { serial: '03A00TEST000002', name: 'Desk A1', model: 'A1' }],
@@ -492,6 +516,55 @@ async function runCloud() {
       await closeSettings(win);
     });
     await h.shot('13_cloud_history.png');
+    await check('timelapses: unmatched videos listed with printer, time and reason; manual link and hide', async () => {
+      try { return await unmatchedFlow(); } finally { await win.evaluate(() => document.querySelectorAll('.dialog').forEach((d) => d.remove())); }
+    });
+    async function unmatchedFlow() {
+      await nav(win, 'history');
+      await win.waitForSelector('#grid .tlnote [data-tlunmatched]', { timeout: 10000 });
+      await win.click('#grid [data-tlunmatched]');
+      await win.waitForSelector('.dialog .tl-box .tlrow', { timeout: 5000 });
+      assert((await win.locator('.dialog .tl-box .tlrow').count()) === 2, 'two rows expected');
+      const txt = await win.textContent('.dialog .tl-box');
+      assert(/Workshop P2S/.test(txt) && /video_2020-05-03_12-00-00\.mp4/.test(txt), 'printer / file name missing');
+      // the history sync matched them again: no print of the mock fits 2020, so both read "no print at that time"
+      assert(/אין הדפסה של המדפסת|No print of this printer/.test(txt), 'reason missing: ' + txt.slice(0, 300));
+      assert(/רשת הביתית|home network/.test(txt), 'the home-network limit is not stated');
+      await h.shot('16_timelapse_unmatched.png');
+      // link the newest one by hand: the picker lists this printer's prints
+      await win.click('.dialog .tl-box [data-tlpick="0"]');
+      await win.waitForSelector('.dialog .tl-box [data-tllink]', { timeout: 5000 });
+      const key = await win.getAttribute('.dialog .tl-box [data-tllink]', 'data-tllink');
+      const serials = await win.evaluate(() => [...document.querySelectorAll('.dialog [data-tllink]')].map((b) => (window.__shelf.S.sync.prints.find((p) => p.key === b.dataset.tllink) || {}).serial));
+      assert(serials.length && serials.every((x) => x === '01P00TEST000001'), 'picker shows prints of other printers: ' + serials.join(','));
+      await h.shot('17_timelapse_picker.png');
+      await win.click('.dialog .tl-box [data-tllink]');
+      await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /רשת הביתית|home network/.test(t.textContent)), null, { timeout: 5000 });
+      const f = path.join(lib, '.shelf', 'printer-sync.json');
+      let u = [];
+      for (let i = 0; i < 20; i++) { u = JSON.parse(fs.readFileSync(f, 'utf8')).timelapseUnmatched || []; if (u.some((x) => x.link)) break; await sleep(200); }
+      const linked = u.find((x) => x.name === 'video_2020-05-03_12-00-00.mp4');
+      assert(linked && linked.link === key && linked.manual, 'manual link not saved: ' + JSON.stringify(linked));
+      // hide the other one
+      await win.waitForSelector('.dialog .tl-box [data-tlhide="1"]', { timeout: 5000 });
+      await win.click('.dialog .tl-box [data-tlhide="1"]');
+      for (let i = 0; i < 20; i++) { u = JSON.parse(fs.readFileSync(f, 'utf8')).timelapseUnmatched || []; if (u.some((x) => x.ignored)) break; await sleep(200); }
+      assert(u.find((x) => x.name === 'video_2020-05-03_10-00-00.mp4').ignored, 'hide not saved');
+      await win.click('.dialog .tl-box [data-close]');
+      await win.waitForFunction(() => !document.querySelector('#grid .tlnote'), null, { timeout: 5000 });
+      return `linked to ${key}`;
+    }
+    await check('print dialog: "Open in Bambu Studio" says clearly when there is no file', async () => {
+      await nav(win, 'ok');
+      const key = await win.evaluate(() => { const S = window.__shelf.S; return [...document.querySelectorAll('#grid .card[data-item]')].map((r) => r.dataset.item).find((k) => S.items.get(k) && !S.items.get(k).model); });
+      if (!key) return 'every print has a file: skipped';
+      await win.click(`#grid .card[data-item="${key}"] .body`);
+      await win.waitForSelector('.dialog .item-box [data-studio]', { timeout: 5000 });
+      await win.click('.dialog .item-box [data-studio]');
+      await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /Bambu Studio/.test(t.textContent)), null, { timeout: 5000 });
+      const t = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).find((x) => /Bambu Studio/.test(x)));
+      try { assert(/אין קובץ לפתוח|Nothing to open/.test(t), 'unexpected: ' + t); } finally { await win.evaluate(() => document.querySelectorAll('.dialog').forEach((d) => d.remove())); }
+    });
     for (const v of ['ok', 'stats']) await check(`cloud: "${v}" view renders`, async () => { const b = h.pageErrors.length; await nav(win, v); assert(h.pageErrors.length === b, h.pageErrors.slice(b).join(' | ')); });
     await h.shot('14_cloud_stats.png');
     await check('cloud: settings show the signed-in account and sync button', async () => {

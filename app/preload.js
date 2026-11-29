@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('shelfNative', {
     discover: () => ipcRenderer.invoke('sync:discover'),
     syncNow: () => ipcRenderer.invoke('sync:now'),
     openTimelapse: (rel) => ipcRenderer.invoke('sync:openTimelapse', rel),
+    linkTimelapse: (serial, name, key) => ipcRenderer.invoke('sync:linkTimelapse', serial, name, key),
   },
   // the print history: decrypted by the app (the file on disk is encrypted)
   history: {
@@ -57,6 +58,7 @@ contextBridge.exposeInMainWorld('shelfNative', {
   installUpdate: (url) => ipcRenderer.invoke('app:installUpdate', url),
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_e, p) => cb(p)),
   openUrl: (url) => ipcRenderer.invoke('app:open', url),
+  openInStudio: (cands) => ipcRenderer.invoke('studio:open', cands),
   makerworld: { mine: (o) => ipcRenderer.invoke('mw:mine', o) },
   mcp: {
     get: () => ipcRenderer.invoke('mcp:get'),

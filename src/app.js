@@ -416,12 +416,15 @@ async function syncPrints(force) {
     lib.autoMatch = S.autoMatch;
     const r = importPrints(lib, data);
     const hadInbox = (S.unmatched || []).length;
+    const tlKey = JSON.stringify(tlUnmatched().map((u) => u.name + (u.link || '') + u.reason));
+    const tlChanged = tlKey !== S.tlKey;
+    S.tlKey = tlKey;
     S.unmatched = r.unmatched;
     if (r.added || r.updated) {
       lib.save();
       toast(r.added > 1 ? _t`נרשמו ${r.added} הדפסות מהמדפסת` : r.added ? _t('נרשמה הדפסה חדשה מהמדפסת') : _t('פרטי הדפסות עודכנו מהענן'));
     }
-    if (r.added || r.updated || hadInbox !== r.unmatched.length) {
+    if (r.added || r.updated || hadInbox !== r.unmatched.length || tlChanged) {
       renderSidebar();
       renderToolbar();
       if (!S.open) renderGrid(); else renderInfo();
@@ -1484,6 +1487,111 @@ async function playTimelapse(rel) {
   document.body.appendChild(d);
 }
 
+/* ---------- timelapses the matcher could not link to exactly one print (app/timelapse.js keeps them in the history file) */
+const tlOn = () => !!(native && native.sync && native.sync.linkTimelapse);
+const tlUnmatched = () => (tlOn() ? ((S.sync && S.sync.timelapseUnmatched) || []).filter((u) => u && !u.ignored) : []);
+const tlWhen = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+// a play button for a print row (the video plays here, or in the system player for .avi)
+const tlRowBtn = (rel) => (rel ? `<button class="btn small ghost" data-tl="${esc(rel)}" title="${esc(_t('טיימלפס של ההדפסה'))}">${I.play}${_t('טיימלפס')}</button>` : '');
+function tlBanner() {
+  const n = tlUnmatched().filter((u) => !u.link).length;
+  if (!n) return '';
+  return `<div class="tlnote" style="grid-column:1/-1">${I.play}<span>${n === 1 ? _t('טיימלפס אחד מהמדפסת לא שויך להדפסה') : _t`${n} טיימלפסים מהמדפסת לא שויכו להדפסה`}</span><button class="btn small" data-tlunmatched>${_t('הצג')}</button></div>`;
+}
+function tlReason(u) {
+  if (u.link) return _t('ישויך ויועתק בפעם הבאה שהמדפסת זמינה ברשת הביתית');
+  if (u.reason === 'several') return _t('יותר מהדפסה אחת מתאימה לשעה של הסרטון');
+  if (u.reason === 'linked') return _t('להדפסה שמתאימה לשעה הזו כבר יש טיימלפס');
+  if (u.reason === 'clock') return _t`השעון של המדפסת כנראה לא מדויק, בערך ${(u.offset > 0 ? '+' : '') + u.offset} שעות`;
+  return _t('אין הדפסה של המדפסת הזו בשעה של הסרטון');
+}
+// the list of unmatched videos, and the manual "link to print" picker (the only way to fix a wrong printer clock)
+function tlDialog() {
+  const d = document.createElement('div');
+  d.className = 'dialog';
+  const head = (title, back) => `<div style="display:flex;align-items:center;gap:8px">${back ? `<button class="btn icon-btn ghost" data-tlback title="${esc(_t('חזרה'))}">‹</button>` : ''}<h3 style="margin:0;flex:1">${title}</h3><button class="btn icon-btn ghost" data-close>${I.close}</button></div>`;
+  let list = [];
+  const printerName = (u) => u.printer || ((S.sync && S.sync.printers && S.sync.printers[u.serial]) || {}).name || u.serial;
+  const drawList = () => {
+    list = tlUnmatched().sort((a, b) => (b.t || 0) - (a.t || 0));
+    d.innerHTML = `<div class="box wide tl-box">${head(_t('טיימלפסים שלא שויכו'))}
+      <div class="hint" style="margin:4px 0 12px">${_t('טיימלפסים זמינים רק כשהמדפסת זמינה ברשת הביתית (ב-Bambu Cloud אין טיימלפסים). סרטון משויך לבד רק כשהשעה שלו נופלת בזמן של הדפסה אחת בדיוק. לכל השאר אפשר לבחור הדפסה כאן.')}</div>
+      <div class="inbox">${list.length ? list.map((u, i) => `<div class="irow tlrow" data-tlrow="${i}">
+        <div class="ii"><div class="it"><bdi>${esc(printerName(u))}</bdi> · <bdi>${esc(tlWhen(u.t))}</bdi></div>
+          <div class="isub"><bdi class="mono">${esc(u.name)}</bdi> · <span data-tlreason>${esc(tlReason(u))}</span></div></div>
+        <span class="x" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" data-tlpick="${i}">${_t('שייך להדפסה…')}</button><button class="btn small ghost" data-tlhide="${i}">${_t('הסתר')}</button></span>
+      </div>`).join('') : `<div class="empty"><b>${_t('כל הטיימלפסים שויכו')}</b></div>`}</div></div>`;
+  };
+  const drawPick = (u) => {
+    const at = (e) => Date.parse(e.start || '') || 0;
+    const ref = (u.t || 0) - (u.offset || 0) * 3600000;
+    const ps = ((S.sync && S.sync.prints) || []).filter((e) => e && e.key && e.serial === u.serial && e.result !== 'running')
+      .sort((a, b) => (b.key === u.hint) - (a.key === u.hint) || Math.abs(at(a) - ref) - Math.abs(at(b) - ref)).slice(0, 40);
+    d.innerHTML = `<div class="box wide tl-box">${head(_t('לאיזו הדפסה שייך הסרטון?'), true)}
+      <div class="hint" style="margin:4px 0 12px"><bdi>${esc(printerName(u))}</bdi> · <bdi>${esc(tlWhen(u.t))}</bdi> · <bdi class="mono">${esc(u.name)}</bdi><br>${esc(tlReason(u))}</div>
+      <div class="inbox">${ps.length ? ps.map((e) => `<div class="irow tlprint" data-tllink="${esc(e.key)}" style="cursor:pointer">
+        <div class="ii"><div class="it">${brk((!isGeneric(e.title) && e.title) || e.design || e.title || e.key)}${e.key === u.hint ? ` <span class="badge accent">${_t('מתאים לפי השעה')}</span>` : ''}${e.timelapse ? ` <span class="badge">${_t('כבר יש טיימלפס')}</span>` : ''}</div>
+          <div class="isub"><bdi>${esc(tlWhen(at(e)))}</bdi>${e.minutes ? ' · <bdi>' + fmtDur(e.minutes * 60) + '</bdi>' : ''}</div></div>
+        <span class="pill ${esc(entryResult(e))}">${RESULT[entryResult(e)] || ''}</span>
+      </div>`).join('') : `<div class="empty"><b>${_t('אין הדפסות של המדפסת הזו בהיסטוריה')}</b></div>`}</div></div>`;
+  };
+  let cur = null;
+  const done = async () => { await syncPrints(true); if (!S.open) renderGrid(); };
+  d.addEventListener('click', async (e) => {
+    if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
+    if (e.target.closest('[data-tlback]')) { cur = null; drawList(); return; }
+    const pk = e.target.closest('[data-tlpick]');
+    if (pk) { cur = list[+pk.dataset.tlpick]; if (cur) drawPick(cur); return; }
+    const hd = e.target.closest('[data-tlhide]');
+    if (hd) {
+      const u = list[+hd.dataset.tlhide];
+      if (!u) return;
+      const r = await native.sync.linkTimelapse(u.serial, u.name, '');
+      if (!r || !r.ok) { toast(_t('השמירה נכשלה'), true); return; }
+      u.ignored = true;
+      drawList();
+      done();
+      return;
+    }
+    const lk = e.target.closest('[data-tllink]');
+    if (lk && cur) {
+      const r = await native.sync.linkTimelapse(cur.serial, cur.name, lk.dataset.tllink);
+      if (!r || !r.ok) { toast(_t('השיוך נכשל'), true); return; }
+      toast(r.pending ? _t('נשמר. הסרטון יורד ויועתק לתיקייה בפעם הבאה שהמדפסת זמינה ברשת הביתית') : _t('נשמר. מוריד את הסרטון מהמדפסת…'));
+      cur.link = lk.dataset.tllink;
+      cur = null;
+      drawList();
+      done();
+    }
+  });
+  drawList();
+  document.body.appendChild(d);
+}
+
+/* ---------- "Open in Bambu Studio" (desktop only; the main process checks which file exists and finds the app) */
+const studioBtn = (cls = 'btn small', style = '') => (native && native.openInStudio ? `<button class="${cls}" data-studio${style ? ` style="${style}"` : ''}>${I.ext}${_t('פתח ב-Bambu Studio')}</button>` : '');
+// candidates in order: the library's project file, the printer's sliced file, the MakerWorld 3MF
+function studioFiles(model, entries) {
+  const out = [], seen = new Set();
+  const add = (rel, kind) => { if (rel && !seen.has(rel)) { seen.add(rel); out.push({ rel, kind }); } };
+  const paths = model ? [M.cur(model).path, ...model.versions.map((v) => v.path)] : [];
+  for (const p of paths) if (/\.3mf$/i.test(p) && !/^@(models|gdrive)\//.test(p)) add(p, 'project');
+  const dl = [...paths, ...entries.map((e) => e && e.modelFile)].filter((p) => p && p.startsWith('@models/') && /\.3mf$/i.test(p));
+  for (const p of dl) if (/\.gcode\.3mf$/i.test(p)) add(p, 'slice');
+  const mw = !!mwDesignId(entries);
+  for (const p of dl) if (!/\.gcode\.3mf$/i.test(p)) add(p, mw ? 'mw' : 'cloud');
+  return out;
+}
+async function openInStudio(model, entries) {
+  let r;
+  try { r = await native.openInStudio(studioFiles(model, entries.filter(Boolean))); } catch (e) { r = { ok: false, error: e.message }; }
+  if (r && r.ok) {
+    const what = { project: _t('קובץ הפרויקט מהספרייה'), slice: _t('הקובץ הפרוס מהמדפסת (Bambu Studio מציג אותו כתצוגה מקדימה)'), mw: _t('פרופיל MakerWorld המקורי (לא הפריסה שלך)'), cloud: _t('הקובץ מ-Bambu Cloud (מסלול שעוד לא נבדק)') }[r.kind] || '';
+    toast(r.how === 'default' ? _t`Bambu Studio לא נמצא במחשב, ${r.name} נפתח בתוכנה שמוגדרת לקבצי 3MF` : _t`נפתח ב-Bambu Studio: ${what} · ${r.name}`);
+  } else if (r && r.code === 'none') toast(_t('אין קובץ לפתוח ב-Bambu Studio: אין להדפסה הזו קובץ פרויקט בספרייה, ולא הורד לה קובץ מהמדפסת או מ-MakerWorld'), true);
+  else toast(_t('הפתיחה ב-Bambu Studio נכשלה: ') + ((r && r.error) || ''), true);
+}
+
 // where a model's current file lives: the connected folder, downloaded from Bambu Cloud, or Drive / the archive
 const SRC = { local: [MOBILE ? _t('במכשיר') : _t('במחשב'), 'folder'], bambu: [_t('מ-Bambu Cloud'), 'bambuDl'], drive: [_t('ב-Drive / ארכיון'), 'driveOk'] };
 function srcOf(m) {
@@ -1635,12 +1743,12 @@ function renderItems(kind) {
   S.items = new Map(list.map((it) => [it.key, it]));
   const g = $('#grid');
   if (!list.length) {
-    g.innerHTML = `<div class="empty" style="grid-column:1/-1"><b>${kind === 'ok' ? _t('עוד אין הדפסות שהצליחו') : _t('אין הדפסות שנכשלו')}</b>${S.sync ? '' : _t('התחבר ל-Bambu ב„חיבור למדפסת” כדי לייבא את היסטוריית ההדפסות.')}</div>`;
+    g.innerHTML = tlBanner() + `<div class="empty" style="grid-column:1/-1"><b>${kind === 'ok' ? _t('עוד אין הדפסות שהצליחו') : _t('אין הדפסות שנכשלו')}</b>${S.sync ? '' : _t('התחבר ל-Bambu ב„חיבור למדפסת” כדי לייבא את היסטוריית ההדפסות.')}</div>`;
     return;
   }
   S.visible = [...new Set(list.filter((it) => it.model).map((it) => it.model.id))];
   g.classList.toggle('selecting', S.selected.size > 0);
-  g.innerHTML = list.map((it) => itemCardHTML(it, kind)).join('');
+  g.innerHTML = tlBanner() + list.map((it) => itemCardHTML(it, kind)).join('');
   for (const el of $$('[data-cover]', g)) coverURL(el.dataset.cover).then((u) => { if (u) el.innerHTML = `<img src="${u}" alt="" loading="lazy">`; });
   for (const it of list) if (it.model && !it.cover) { const p = M.cur(it.model).path; if (M.rec(p).thumb) refreshThumb(p); }
 }
@@ -1692,14 +1800,17 @@ async function itemDialog(it) {
         <dt>קובץ</dt><dd><span data-fstat>${cloudEnt ? _t('מוריד…') : _t('אין קובץ מתאים בתיקייה')}</span> <button class="btn small" data-link>שייך לקובץ…</button></dd>
       </dl>
     </div>
-    ${mw ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}</div>` : ''}
+    ${mw || studioBtn() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${mw}${studioBtn()}</div>` : ''}
     <div class="section-title">כל ההדפסות</div>
-    ${it.runs.map((r) => `<div class="print-item"><div class="ph"><span class="pill ${r.result}">${RESULT[r.result] || r.result}</span><span class="when">${when(r.t)}</span>${r.minutes ? `<span style="color:var(--ink3);font-size:12.5px">${fmtDur(r.minutes * 60)}</span>` : ''}</div>${r.title && r.title !== it.name ? `<div class="meta">${esc(r.title)}</div>` : ''}</div>`).join('')}
+    ${it.runs.map((r) => `<div class="print-item"><div class="ph"><span class="pill ${r.result}">${RESULT[r.result] || r.result}</span><span class="when">${when(r.t)}</span>${r.minutes ? `<span style="color:var(--ink3);font-size:12.5px">${fmtDur(r.minutes * 60)}</span>` : ''}${tlRowBtn(r.entry && r.entry.timelapse)}</div>${r.title && r.title !== it.name ? `<div class="meta">${esc(r.title)}</div>` : ''}</div>`).join('')}
   </div>`;
   d.addEventListener('click', async (e) => {
     if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
     const mwu = e.target.closest('[data-mwurl]');
     if (mwu) { native.openUrl(mwu.dataset.mwurl); return; }
+    const tlb = e.target.closest('[data-tl]');
+    if (tlb) { playTimelapse(tlb.dataset.tl); return; }
+    if (e.target.closest('[data-studio]')) { openInStudio(it.model, it.runs.map((r) => r.entry)); return; }
     if (e.target.closest('[data-link]')) {
       const m = await pickModel(it.runs[0].entry || { title: it.name, design: it.design });
       if (!m) return;
@@ -1876,7 +1987,7 @@ function renderHistory() {
   S.items = new Map(rows.map(({ it }) => [it.key, it]));
   const g = $('#grid');
   const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
-  g.innerHTML = `<div class="inbox hist" style="grid-column:1/-1">
+  g.innerHTML = tlBanner() + `<div class="inbox hist" style="grid-column:1/-1">
     ${rows.length ? rows.slice(0, 600).map(({ it, r }) => {
       const path = it.model ? M.cur(it.model).path : '';
       const cached = coverCache.get(r.coverFile || it.cover);
@@ -2110,6 +2221,7 @@ function quickLog(m, result, forPlate) {
 
 function onGridClick(e) {
   if (e.target.closest('[data-devfiles]')) { pickDeviceFiles(); return; }
+  if (e.target.closest('[data-tlunmatched]')) { tlDialog(); return; }
   if (e.target.closest('.inbox')) { onInboxClick(e); return; }
   if (isMineView() && onMineClick(e)) return;
   const cb = e.target.closest('[data-cloud]');
@@ -2402,12 +2514,14 @@ function printsTab(m) {
   const plates = platesOf(m);
   const pst = plateStatus(m);
   const sym = { ok: '✓', partial: '◐', fail: '✗' };
+  const ents = modelEntries(m);
+  const tlOf = (p) => { if (!p.key) return ''; const e = ents.find((x) => x.key === p.key || (x.aliasKeys || []).includes(p.key)); return (e && e.timelapse) || ''; };
   return `
     ${plates.length > 1 ? `<div class="plate-sum">${plates.map((p) => _t`<span class="pchip ${pst[p.id] || 'none'}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''} <b>${sym[pst[p.id]] || '–'}</b></span>`).join('')}</div>` : ''}
-    ${S.printForm ? printFormHTML(m) : _t`<button class="btn primary" id="newprint" style="margin-bottom:14px">${I.plus}רשום הדפסה</button>` + mwBtn(mwDesignId(modelEntries(m)), 'margin-bottom:14px;margin-inline-start:8px', 'btn')}
+    ${S.printForm ? printFormHTML(m) : _t`<button class="btn primary" id="newprint" style="margin-bottom:14px">${I.plus}רשום הדפסה</button>` + mwBtn(mwDesignId(modelEntries(m)), 'margin-bottom:14px;margin-inline-start:8px', 'btn') + studioBtn('btn', 'margin-bottom:14px;margin-inline-start:8px')}
     ${list.length ? list.map((p) => _t`
       <div class="print-item">
-        <div class="ph"><span class="pill ${p.result}">${RESULT[p.result]}</span><span class="when">${fmtDate(p.date)}</span>${p.plateNo ? _t`<span class="badge accent">פלטה ${esc(p.plateNo)}</span>` : ''}${m.versions.length > 1 && p.versionPath ? `<span class="badge">${verName(p.versionPath)}</span>` : ''}${p.source ? `<span class="badge" title="${esc(p.printer || '')}">${p.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')}</span>` : ''}
+        <div class="ph"><span class="pill ${p.result}">${RESULT[p.result]}</span><span class="when">${fmtDate(p.date)}</span>${p.plateNo ? _t`<span class="badge accent">פלטה ${esc(p.plateNo)}</span>` : ''}${m.versions.length > 1 && p.versionPath ? `<span class="badge">${verName(p.versionPath)}</span>` : ''}${(p.source ? `<span class="badge" title="${esc(p.printer || '')}">${p.source === 'cloud' ? _t('מהענן') : _t('מהמדפסת')}</span>` : '') + tlRowBtn(tlOf(p))}
           <span class="x"><button class="btn small ghost" data-editprint="${p.id}">ערוך</button><button class="btn small ghost danger" data-delprint="${p.id}">מחק</button></span></div>
         <div class="meta">
           ${p.material ? `<span>${p.color ? `<span class="swatch" style="background:${esc(p.color)}"></span> ` : ''}${esc(p.material)}</span>` : ''}
@@ -2493,6 +2607,9 @@ function bindInfo(m) {
     if (t.closest('#mfav')) { m.favorite = !m.favorite; M.touch(m); renderInfo(); return; }
     const mwu = t.closest('[data-mwurl]');
     if (mwu) { native.openUrl(mwu.dataset.mwurl); return; }
+    const tlb = t.closest('[data-tl]');
+    if (tlb) { playTimelapse(tlb.dataset.tl); return; }
+    if (t.closest('[data-studio]')) { openInStudio(m, modelEntries(m)); return; }
     if (t.closest('#copypath')) { navigator.clipboard?.writeText(lib.root.name + '/' + S.viewPath).then(() => toast(_t('הנתיב הועתק'))); return; }
     const rm = t.closest('[data-rmtag]');
     if (rm) { m.tags = m.tags.filter((x) => x !== rm.dataset.rmtag); M.touch(m); renderInfo(); return; }

@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
-const { syncPrinter: syncTimelapse } = require('./timelapse');
+const { syncPrinter: syncTimelapse, rematch: rematchTimelapses, setLink: setTimelapseLink, copyAll: copyTimelapses } = require('./timelapse');
 const printerFiles = require('./printerfiles');
 const { _t } = require('./i18n');
 const { nowIso, parseT, CloudError, AuthExpired, cloudGate, nextBackoff, BambuCloud, taskToEntry, samePrint, foldLive, addPrint } = require('./bambu-cloud');
@@ -29,7 +29,7 @@ class Output {
     const r = this.store.read(this.file);
     this.state = r.state; // 'unreadable': set aside, this history starts fresh (and is pulled from the cloud again)
     const d = r.data;
-    if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
+    if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (Array.isArray(d.timelapseUnmatched)) this.data.timelapseUnmatched = d.timelapseUnmatched; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
     this.data.helper = { version: 'app', app: true, mode, host: os.hostname(), started: nowIso() };
     this.lastWrite = 0; this.pending = false;
     // older versions missed some matches and left a live duplicate next to the cloud record
@@ -381,6 +381,8 @@ class Engine {
     this.tlBusy = true;
     let n = 0;
     try {
+      // linked videos get their copy in <library>/Timelapses/<model>/ (local files only, no printer needed)
+      if (copyTimelapses(this.out, cfg.library, this.log)) this.out.write();
       for (const p of cfg.printers || []) {
         const w = this.watchers[p.serial];
         if (!p.ip || !p.access_code || !w || !w.lanUp || !this.out) continue;
@@ -389,6 +391,21 @@ class Engine {
       }
     } finally { this.tlBusy = false; }
     return n;
+  }
+  // the user links an unmatched timelapse to a print (key) or hides it (key ''): imported right away when
+  // its printer is reachable on the home network, otherwise the next time it is
+  linkTimelapse(serial, name, key) {
+    if (!this.out) return { ok: false, error: 'off' };
+    const r = setTimelapseLink(this.out.data, serial, name, key);
+    if (!r.ok) return r;
+    this.out.write();
+    if (!key) return r;
+    const cfg = this.getConfig();
+    const p = (cfg.printers || []).find((x) => x.serial === serial);
+    const w = this.watchers[serial];
+    const reachable = !!(p && p.ip && p.access_code && w && w.lanUp && !this.storageBlocked(serial));
+    if (reachable) this.syncTimelapses().catch(() => 0);
+    return { ok: true, pending: !reachable };
   }
   async loopHistory(first) {
     clearTimeout(this.timer);
@@ -437,6 +454,7 @@ class Engine {
       if (e && cut != null && recordTime(e) != null && recordTime(e) < cut) continue;
       if (e && out.addPrint(e)) { n++; if (!first && known.size && Date.now() - (parseT(e.end) || 0) < 3 * 3600000) recent.push(e); }
     }
+    if (n && rematchTimelapses(out.data)) out.write(); // a stored unmatched video may fit one of the new prints
     await this.cacheCovers(cfg.library);
     out.setHelper({ lastSync: nowIso(), lastError: '', needsLogin: false, cloudTasks: tasks.length });
     if (this.getConfig().options?.notify !== false) recent.forEach((e) => this.notify(e));

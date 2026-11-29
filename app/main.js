@@ -6,6 +6,7 @@ const { Engine, discover } = require('./engine');
 const { GDrive } = require('./gdrive');
 const { Cameras } = require('./camera');
 const makerworld = require('./makerworld');
+const studio = require('./studio');
 const { _t, setLang, getLang } = require('./i18n');
 const historyStore = require('./history-store');
 
@@ -276,6 +277,21 @@ ipcMain.handle('sync:openTimelapse', (_e, rel) => {
   if (!/^timelapse\/[^/\\]+\.(mp4|avi)$/i.test(rel || '')) return false;
   shell.openPath(path.join(cfg().library, '.shelf', rel));
   return true;
+});
+// an unmatched timelapse: the user links it to a print (key) or hides it (key '')
+ipcMain.handle('sync:linkTimelapse', (_e, serial, name, key) => {
+  try { if (!engine.out) engine.start(); return engine.linkTimelapse(String(serial || ''), String(name || ''), String(key || '')); }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+// "Open in Bambu Studio" (UI only): the first candidate file that exists, in the order of studio.KINDS
+ipcMain.handle('studio:open', async (_e, cands) => {
+  try {
+    const c = studio.pick(cands, (rel) => { if (String(rel).startsWith('@gdrive/')) return ''; try { const f = resolveRel(rel); return fs.statSync(f).isFile() ? f : ''; } catch { return ''; } });
+    if (!c) return { ok: false, code: 'none' };
+    const r = await studio.openWithStudio(c.file, { openPath: (f) => shell.openPath(f) });
+    if (r.how === 'none') return { ok: false, code: 'open', error: r.error, kind: c.kind, name: path.basename(c.file) };
+    return { ok: true, how: r.how, kind: c.kind, name: path.basename(c.file) };
+  } catch (e) { return { ok: false, code: 'open', error: e.message }; }
 });
 ipcMain.handle('sync:printer', (_e, serial) => { try { return engine.printerDetail(serial); } catch { return null; } });
 ipcMain.handle('camera:available', () => !!(cameras && cameras.available()));
