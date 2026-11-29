@@ -106,7 +106,14 @@ assert.strictEqual(data.getTimelapse(h, library, 'live-SER2-5').path, null);
 const lib2 = path.join(TMP, 'lib2');
 fs.mkdirSync(path.join(lib2, '.shelf'), { recursive: true });
 fs.writeFileSync(path.join(lib2, '.shelf', 'printer-sync.json'), Buffer.from([0x50, 0x4c, 0x45, 0x01, 0x9a, 0x00, 0xff]));
-assert.throws(() => data.readHistory(lib2), /not plain JSON/);
+assert.throws(() => data.readHistory(lib2), /encrypted/);
+// the app's decrypted copy (mcp.json "history") is read instead of the encrypted library file
+const copyFile = path.join(TMP, 'mcp-history.json');
+fs.writeFileSync(copyFile, JSON.stringify({ prints: [{ key: 'cloud-9', title: 'From the copy', token: 'tok-copy-SECRET' }] }));
+assert.strictEqual(data.readHistory(lib2, copyFile).prints[0].title, 'From the copy');
+assert.ok(!JSON.stringify(data.clean(data.readHistory(lib2, copyFile))).includes('tok-copy-SECRET'), 'secret from the copy leaked');
+fs.writeFileSync(path.join(TMP, 'mcp-conf.json'), JSON.stringify({ enabled: true, library: lib2, history: copyFile }));
+assert.strictEqual(data.readConnector({ PRINTLOG_MCP_CONFIG: path.join(TMP, 'mcp-conf.json') }).history, path.resolve(copyFile));
 assert.deepStrictEqual(data.readHistory(path.join(TMP, 'empty')).prints, [], 'no history yet = no prints');
 
 // ---- the connector never writes: nothing new appeared in the fixture

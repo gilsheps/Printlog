@@ -15,8 +15,8 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 // every call reads mcp.json and the history again, so turning the switch off takes effect at once
 function run(fn) {
   try {
-    const { library } = data.readConnector();
-    const out = data.clean(fn(data.readHistory(library), library));
+    const { library, history } = data.readConnector();
+    const out = data.clean(fn(data.readHistory(library, history), library));
     return { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }] };
   } catch (e) {
     const msg = e instanceof data.ConnectorError ? e.message : `PrintLog connector error: ${e && e.message ? e.message : e}`;

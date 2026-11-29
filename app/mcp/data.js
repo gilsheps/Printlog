@@ -31,14 +31,16 @@ function readConnector(env = process.env) {
   try { c = file && JSON.parse(fs.readFileSync(file, 'utf8')); } catch { c = null; }
   if (!c || c.enabled !== true) throw new ConnectorError(OFF_MSG);
   if (typeof c.library !== 'string' || !c.library) throw new ConnectorError('PrintLog has no models folder or cloud library yet. Open PrintLog, finish the setup, then turn the connector off and on again.');
-  return { library: path.resolve(c.library) };
+  // the app's decrypted copy of the history (the library's history file is encrypted at rest)
+  const history = typeof c.history === 'string' && c.history ? path.resolve(c.history) : '';
+  return { library: path.resolve(c.library), history };
 }
 
 /* ---------------------------------------------------------------- the one place that reads the history */
-// Plain JSON today. When the history file is encrypted at rest, this is the one function that changes
-// (it will read a decrypted export the app writes); nothing else in the connector touches the file.
-function readHistory(library) {
-  const file = path.join(library, '.shelf', HISTORY);
+// The app's decrypted copy (mcp.json "history", in userData) when there is one; else the library's file, which is
+// only readable when it is plain (older versions, or no keychain). Nothing else in the connector touches history.
+function readHistory(library, copy) {
+  const file = copy || path.join(library, '.shelf', HISTORY);
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e.code === 'ENOENT') return { prints: [], printers: {}, timelapseUnmatched: [] };
@@ -46,7 +48,7 @@ function readHistory(library) {
   }
   let d;
   try { d = JSON.parse(raw); } catch { d = null; }
-  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new ConnectorError("PrintLog's print history is not plain JSON (it may be encrypted). The connector can only read an unencrypted history for now.");
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new ConnectorError("PrintLog's print history is encrypted and PrintLog hasn't written the connector's copy yet. Open PrintLog once (or turn the connector off and on in its settings).");
   return {
     prints: Array.isArray(d.prints) ? d.prints.filter((p) => p && typeof p === 'object') : [],
     printers: d.printers && typeof d.printers === 'object' ? d.printers : {},

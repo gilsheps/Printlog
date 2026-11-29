@@ -230,11 +230,25 @@ ipcMain.handle('gdrive:restore', async (_e, gpath, destRel) => {
 const MCP_FILE = () => path.join(app.getPath('userData'), 'mcp.json');
 const mcpServerPath = () => (app.isPackaged ? path.join(process.resourcesPath, 'mcp-server.js') : path.join(__dirname, '..', 'dist', 'mcp-server.js'));
 const mcpEnabled = () => { try { return JSON.parse(fs.readFileSync(MCP_FILE(), 'utf8')).enabled === true; } catch { return false; } };
+// The history file in the library is encrypted and the server can't reach the keychain, so while the connector is
+// on the app keeps a decrypted copy of the history in userData (owner-only), and removes it when it is turned off.
+const MCP_HISTORY = () => path.join(app.getPath('userData'), 'mcp-history.json');
+function writeMcpHistory() {
+  if (!mcpEnabled()) return;
+  try {
+    const d = currentHistory() || {};
+    const copy = { prints: d.prints || [], printers: d.printers || {}, timelapseUnmatched: d.timelapseUnmatched || [] };
+    const tmp = MCP_HISTORY() + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(copy), { mode: 0o600 });
+    fs.renameSync(tmp, MCP_HISTORY());
+  } catch (e) { console.error('mcp history copy failed', e.message); }
+}
 function setMcp(on) {
   const c = cfg();
-  if (!on || !c.library) { try { fs.rmSync(MCP_FILE(), { force: true }); } catch { } return; }
+  if (!on || !c.library) { for (const f of [MCP_FILE(), MCP_HISTORY()]) { try { fs.rmSync(f, { force: true }); } catch { } } return; }
   fs.mkdirSync(path.dirname(MCP_FILE()), { recursive: true });
-  fs.writeFileSync(MCP_FILE(), JSON.stringify({ enabled: true, library: c.library }, null, 1), { mode: 0o600 });
+  fs.writeFileSync(MCP_FILE(), JSON.stringify({ enabled: true, library: c.library, history: MCP_HISTORY() }, null, 1), { mode: 0o600 });
+  writeMcpHistory();
 }
 const mcpSetup = () => JSON.stringify({ mcpServers: { printlog: { command: process.execPath, args: [mcpServerPath()], env: { ELECTRON_RUN_AS_NODE: '1', PRINTLOG_USERDATA: app.getPath('userData') } } } }, null, 2);
 ipcMain.handle('mcp:get', () => ({ enabled: mcpEnabled(), available: fs.existsSync(mcpServerPath()), hasLibrary: !!cfg().library }));
@@ -409,7 +423,7 @@ open "$1"
 ipcMain.handle('app:open', (_e, url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) shell.openExternal(url); });
 /* ---------------- print history: read (decrypted here), retention period, export */
 const libHistoryFile = () => (cfg().library ? historyStore.historyFile(cfg().library) : '');
-// the decrypted history: the running engine's copy when there is one, else the file. Also for the MCP connector's copy (later).
+// the decrypted history: the running engine's copy when there is one, else the file. Also the MCP connector's copy.
 function currentHistory() {
   if (engine && engine.out) return engine.out.data;
   return cfg().library ? history.readLibrary(cfg().library) : null;
@@ -581,6 +595,7 @@ app.whenReady().then(() => {
     onWrite: () => {
       if (Date.now() - (lastSync || 0) > 500) { lastSync = Date.now(); win && !win.isDestroyed() && win.webContents.send('sync:updated'); }
       updateTray();
+      writeMcpHistory();
     },
     alert: notifyAlert,
     onModel: (ev) => { if (win && !win.isDestroyed()) win.webContents.send('model-progress', ev); },

@@ -361,7 +361,12 @@ async function runLan(cred) {
       await win.waitForSelector('.settings [data-mcpcopy]', { timeout: 5000 });
       const m = JSON.parse(fs.readFileSync(f, 'utf8'));
       assert(m.enabled === true && path.resolve(m.library) === path.resolve(lib), JSON.stringify(m));
-      assert(Object.keys(m).sort().join() === 'enabled,library', 'mcp.json holds more than the library: ' + Object.keys(m));
+      assert(Object.keys(m).sort().join() === 'enabled,history,library', 'mcp.json holds more than the library and the copy path: ' + Object.keys(m));
+      // the history in the library is encrypted: the connector reads the app's owner-only decrypted copy in userData
+      assert(path.dirname(path.resolve(m.history)) === path.resolve(prof.userData) && fs.existsSync(m.history), 'no history copy in userData: ' + m.history);
+      const hc = JSON.parse(fs.readFileSync(m.history, 'utf8'));
+      assert(Array.isArray(hc.prints) && !/"token"|access_code/.test(JSON.stringify(hc)), 'history copy is wrong or carries a secret');
+      if (process.platform !== 'win32') assert((fs.statSync(m.history).mode & 0o077) === 0, 'history copy is readable by others');
       await h.app.evaluate(({ clipboard }) => clipboard.writeText(''));
       await win.click('.settings [data-mcpcopy]');
       await win.waitForSelector('.toast', { timeout: 5000 });
@@ -372,6 +377,7 @@ async function runLan(cred) {
       await win.uncheck('.settings #omcp');
       await win.waitForSelector('.settings [data-mcpcopy]', { state: 'detached', timeout: 5000 });
       assert(!fs.existsSync(f), 'mcp.json still there after turning it off');
+      assert(!fs.existsSync(m.history), 'decrypted history copy still there after turning the connector off');
     });
     await check('settings: close X closes the dialog', async () => { await closeSettings(win); });
     await check('settings: save writes the options to config.json', async () => {
