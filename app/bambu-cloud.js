@@ -242,7 +242,7 @@ function foldLive(P, c) {
     const p = P[j];
     if (p === c || !isLive(p) || !samePrint(p, c)) continue;
     c.aliasKeys = [...new Set([...(c.aliasKeys || []), ...(p.aliasKeys || []), p.key])];
-    if (p.timelapse && !c.timelapse) c.timelapse = p.timelapse;
+    if (p.timelapse && !c.timelapse) { c.timelapse = p.timelapse; for (const k of ['timelapseName', 'timelapseCopy']) if (p[k]) c[k] = p[k]; }
     P.splice(j, 1); n++;
   }
   return n;
@@ -253,7 +253,7 @@ function addPrint(P, e) {
   if (i >= 0) { P[i] = { ...P[i], ...e }; foldLive(P, P[i]); return false; }
   if (e.source === 'cloud') {
     const j = P.findIndex((p) => isLive(p) && samePrint(p, e));
-    if (j >= 0) { e.aliasKeys = [...new Set([...(P[j].aliasKeys || []), P[j].key])]; if (P[j].timelapse) e.timelapse = P[j].timelapse; P[j] = e; foldLive(P, e); return false; }
+    if (j >= 0) { e.aliasKeys = [...new Set([...(P[j].aliasKeys || []), P[j].key])]; for (const k of ['timelapse', 'timelapseName', 'timelapseCopy']) if (P[j][k]) e[k] = P[j][k]; P[j] = e; foldLive(P, e); return false; }
   } else if (P.some((p) => p.source === 'cloud' && samePrint(p, e))) return false;
   P.push(e);
   P.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
