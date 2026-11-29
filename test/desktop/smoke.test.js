@@ -540,15 +540,14 @@ async function runCloud() {
       await h.shot('17_timelapse_picker.png');
       await win.click('.dialog .tl-box [data-tllink]');
       await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /רשת הביתית|home network/.test(t.textContent)), null, { timeout: 5000 });
-      const f = path.join(lib, '.shelf', 'printer-sync.json');
-      let u = [];
-      for (let i = 0; i < 20; i++) { u = JSON.parse(fs.readFileSync(f, 'utf8')).timelapseUnmatched || []; if (u.some((x) => x.link)) break; await sleep(200); }
+      let u = []; // the history file is encrypted: read it through the app
+      for (let i = 0; i < 20; i++) { u = ((await win.evaluate(() => window.shelfNative.history.read())) || {}).data?.timelapseUnmatched || []; if (u.some((x) => x.link)) break; await sleep(200); }
       const linked = u.find((x) => x.name === 'video_2020-05-03_12-00-00.mp4');
       assert(linked && linked.link === key && linked.manual, 'manual link not saved: ' + JSON.stringify(linked));
       // hide the other one
       await win.waitForSelector('.dialog .tl-box [data-tlhide="1"]', { timeout: 5000 });
       await win.click('.dialog .tl-box [data-tlhide="1"]');
-      for (let i = 0; i < 20; i++) { u = JSON.parse(fs.readFileSync(f, 'utf8')).timelapseUnmatched || []; if (u.some((x) => x.ignored)) break; await sleep(200); }
+      for (let i = 0; i < 20; i++) { u = ((await win.evaluate(() => window.shelfNative.history.read())) || {}).data?.timelapseUnmatched || []; if (u.some((x) => x.ignored)) break; await sleep(200); }
       assert(u.find((x) => x.name === 'video_2020-05-03_10-00-00.mp4').ignored, 'hide not saved');
       await win.click('.dialog .tl-box [data-close]');
       await win.waitForFunction(() => !document.querySelector('#grid .tlnote'), null, { timeout: 5000 });
