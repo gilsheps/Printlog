@@ -687,5 +687,15 @@
  "MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה": "MakerWorld isn't letting the app load your models right now",
  "אפשר לראות אותם בדף הפרופיל שלך בדפדפן.": "You can see them on your profile page in the browser.",
  "נסה שוב מאוחר יותר.": "Try again later.",
- "הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):": "The button doesn't open your profile? Paste your profile link here (like makerworld.com/en/@yourname):"
+ "הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):": "The button doesn't open your profile? Paste your profile link here (like makerworld.com/en/@yourname):",
+ "חיבור ל-Claude": "Claude connector",
+ "לאפשר ל-Claude Desktop לקרוא את היסטוריית ההדפסות והטיימלפסים (קריאה בלבד, רק במחשב הזה)": "Let Claude Desktop read your print history and timelapses (read-only, on this computer only)",
+ "Claude מפעיל את החיבור רק בזמן שהוא משתמש בו, ושום דבר לא רץ ברקע. החיבור לא רואה את החשבון ב-Bambu, לא משנה כלום ולא פונה למדפסת.": "Claude starts the connector only while it uses it, and nothing runs in the background. The connector never sees your Bambu account, changes nothing and never contacts the printer.",
+ "כדי להוסיף אותו: לחץ „העתק הגדרות”, ב-Claude Desktop פתח Settings ← Developer ← Edit Config, הדבק את החלק של printlog בתוך mcpServers בקובץ claude_desktop_config.json, שמור והפעל מחדש את Claude.": "To add it: click “Copy setup”, then in Claude Desktop open Settings → Developer → Edit Config, paste the printlog part inside mcpServers in claude_desktop_config.json, save and restart Claude.",
+ "העתק הגדרות": "Copy setup",
+ "קובץ החיבור חסר בגרסה הזו.": "The connector file is missing in this version.",
+ "החיבור ל-Claude פעיל": "Claude connector is on",
+ "החיבור ל-Claude כבוי": "Claude connector is off",
+ "ההגדרות הועתקו. הדבק אותן ב-claude_desktop_config.json": "Setup copied. Paste it into claude_desktop_config.json",
+ "ההעתקה נכשלה: ": "Copying failed: "
 }

@@ -337,6 +337,30 @@ async function runLan(cred) {
       await win.selectOption('.settings #otheme', '');
       assert((await th()) === undefined, 'system theme still sets data-theme: ' + (await th()));
     });
+    await check('settings: Claude connector switch exists, is off by default, no mcp.json', async () => {
+      await mustBeVisible(win, ['.settings .mcp-sec #omcp']);
+      assert(!(await win.isChecked('.settings #omcp')), 'connector switch is on by default');
+      assert(!(await win.locator('.settings [data-mcpcopy]').count()), 'copy setup shown while off');
+      assert(!fs.existsSync(path.join(prof.userData, 'mcp.json')), 'mcp.json exists before the user turned it on');
+    });
+    await check('settings: connector on writes mcp.json (library only) and shows "Copy setup"; off removes it', async () => {
+      const f = path.join(prof.userData, 'mcp.json');
+      await win.check('.settings #omcp');
+      await win.waitForSelector('.settings [data-mcpcopy]', { timeout: 5000 });
+      const m = JSON.parse(fs.readFileSync(f, 'utf8'));
+      assert(m.enabled === true && path.resolve(m.library) === path.resolve(lib), JSON.stringify(m));
+      assert(Object.keys(m).sort().join() === 'enabled,library', 'mcp.json holds more than the library: ' + Object.keys(m));
+      await h.app.evaluate(({ clipboard }) => clipboard.writeText(''));
+      await win.click('.settings [data-mcpcopy]');
+      await win.waitForSelector('.toast', { timeout: 5000 });
+      const txt = await h.app.evaluate(({ clipboard }) => clipboard.readText());
+      const s = JSON.parse(txt).mcpServers.printlog;
+      assert(s.env.ELECTRON_RUN_AS_NODE === '1' && /mcp-server\.js$/.test(s.args[0]) && fs.existsSync(s.args[0]), txt);
+      assert(!/token|access_code|12345678/i.test(txt), 'setup text carries a secret');
+      await win.uncheck('.settings #omcp');
+      await win.waitForSelector('.settings [data-mcpcopy]', { state: 'detached', timeout: 5000 });
+      assert(!fs.existsSync(f), 'mcp.json still there after turning it off');
+    });
     await check('settings: close X closes the dialog', async () => { await closeSettings(win); });
     await check('settings: save writes the options to config.json', async () => {
       await openSettings(win);

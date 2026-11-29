@@ -720,9 +720,17 @@ async function checkUpdate(manual, atOpen) {
 }
 
 /* ---------- desktop app: settings ---------- */
+// Claude connector (local MCP server, read-only). Off by default; Claude starts it only when it needs it.
+const MCP_SECTION = (m) => (!m ? '' : `<div class="mcp-sec"><div class="section-title">${_t('חיבור ל-Claude')}</div>
+    <label class="chk"><input type="checkbox" id="omcp" ${m.enabled ? 'checked' : ''} ${m.hasLibrary ? '' : 'disabled'}> ${_t('לאפשר ל-Claude Desktop לקרוא את היסטוריית ההדפסות והטיימלפסים (קריאה בלבד, רק במחשב הזה)')}</label>
+    <div class="hint">${_t('Claude מפעיל את החיבור רק בזמן שהוא משתמש בו, ושום דבר לא רץ ברקע. החיבור לא רואה את החשבון ב-Bambu, לא משנה כלום ולא פונה למדפסת.')}</div>
+    ${m.enabled ? `<div class="hint">${_t('כדי להוסיף אותו: לחץ „העתק הגדרות”, ב-Claude Desktop פתח Settings ← Developer ← Edit Config, הדבק את החלק של printlog בתוך mcpServers בקובץ claude_desktop_config.json, שמור והפעל מחדש את Claude.')}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-mcpcopy ${m.available ? '' : 'disabled'}>${_t('העתק הגדרות')}</button></div>
+    ${m.available ? '' : `<div class="hint">${_t('קובץ החיבור חסר בגרסה הזו.')}</div>`}` : ''}</div>`);
 async function nativeSettings() {
   let st = await native.sync.getState();
   let gd = await native.gdrive.status().catch(() => null);
+  let mcp = native.mcp ? await native.mcp.get().catch(() => null) : null;
   let login = { step: 'form', msg: '' };
   let printers = (st.printers || []).map((p) => ({ ...p }));
   const box = document.createElement('div');
@@ -791,6 +799,9 @@ async function nativeSettings() {
     <div class="actions" style="margin-top:16px"><button class="btn primary" data-save>שמור</button><button class="btn" data-close>סגור</button><span style="margin-inline-start:auto;color:var(--ink3);font-size:12px;align-self:center">גרסה ${esc(st.version || '')}</span>${S.updateAvail ? _t`<button class="btn small upd-btn" data-doupd>עדכן לגרסה ${esc(S.updateAvail.latest)}</button>` : _t`<button class="btn small ghost" data-checkupd>בדוק עדכונים</button>`}</div>
     ${native.wipe ? _t`<div class="hint" style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">רוצה להסיר את PrintLog לגמרי? <button class="btn small ghost danger" data-wipe>מחק את כל הנתונים של PrintLog</button></div>` : ''}
   </div>`;
+    // added after the big template so its text (and its English entry) stays as it is
+    const acts = $('.settings > .actions', box);
+    if (acts && mcp) acts.insertAdjacentHTML('beforebegin', MCP_SECTION(mcp));
     trimForPhone(box);
     if (native.sync.modelsSize) native.sync.modelsSize().then((b) => { const e = $('[data-msize]', box); if (e && b) e.textContent = _t`(${fmtBytes(b)} שמורים)`; }).catch(() => {});
   };
@@ -809,6 +820,13 @@ async function nativeSettings() {
     if (lang && lang !== getLang()) { await native.sync.setConfig({ options: { lang } }); location.reload(); return; }
     if (!quiet) toast(_t('ההגדרות נשמרו'));
   };
+  box.addEventListener('change', async (e) => {
+    if (e.target.id !== 'omcp') return;
+    try { mcp = { ...mcp, ...(await native.mcp.set(e.target.checked)) }; } catch (err) { toast(_t('השמירה נכשלה: ') + (err && err.message), true); }
+    toast(mcp.enabled ? _t('החיבור ל-Claude פעיל') : _t('החיבור ל-Claude כבוי'));
+    const sec = $('.mcp-sec', box); // redraw only this part: other unsaved changes in the dialog stay
+    if (sec) sec.outerHTML = MCP_SECTION(mcp);
+  });
   box.addEventListener('change', async (e) => {
     if (e.target.id !== 'omwprof') return;
     const v = e.target.value.trim();
@@ -844,6 +862,7 @@ async function nativeSettings() {
     if (t.closest('[data-back]')) { login = { step: 'form', msg: '' }; draw(); return; }
     if (t.closest('[data-logout]')) { st = await native.sync.logout(); mwReset(); draw(); return; }
     if (t.closest('[data-syncnow]')) { native.sync.syncNow(); toast(_t('מסנכרן…')); return; }
+    if (t.closest('[data-mcpcopy]')) { try { await native.mcp.copySetup(); toast(_t('ההגדרות הועתקו. הדבק אותן ב-claude_desktop_config.json')); } catch (err) { toast(_t('ההעתקה נכשלה: ') + (err && err.message), true); } return; }
     if (t.closest('[data-discover]')) {
       collect();
       const b = t.closest('[data-discover]'); b.disabled = true; b.textContent = _t('מחפש ברשת…');

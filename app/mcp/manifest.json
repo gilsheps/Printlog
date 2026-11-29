@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "printlog",
+  "display_name": "PrintLog",
+  "version": "0.0.0",
+  "description": "Read-only access to the 3D print history and timelapses PrintLog keeps on this computer.",
+  "long_description": "Lets Claude read the Bambu Lab print history that the PrintLog desktop app keeps on this computer: prints, status, printer, filament, and the local timelapse videos linked to them. Read-only: it never changes anything, never contacts a printer or Bambu Cloud, and never sees your Bambu sign-in. Turn on \"Claude connector\" in PrintLog's settings first.",
+  "author": { "name": "Gil Sheps", "url": "https://github.com/gilsheps/Printlog" },
+  "repository": { "type": "git", "url": "https://github.com/gilsheps/Printlog.git" },
+  "homepage": "https://github.com/gilsheps/Printlog",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["3d printing", "bambu lab", "print history", "timelapse"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/mcp-server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/mcp-server.js"],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "list_prints", "description": "List prints, with filters for date range, status and model name" },
+    { "name": "get_print", "description": "Everything PrintLog holds about one print, incl. its timelapse path" },
+    { "name": "list_timelapses", "description": "Local timelapse videos with the print each is linked to, and the unmatched ones" },
+    { "name": "get_timelapse", "description": "Local file path of a print's timelapse video" }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=18.0.0" }
+  }
+}
