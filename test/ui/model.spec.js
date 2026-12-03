@@ -42,3 +42,30 @@ test('a11y: buttons in the 3D view have accessible names', async ({ app }) => {
   await openModel(app);
   expect(await unnamedButtons(app, '#modal')).toEqual([]);
 });
+
+// Many plates with long names (a real 3MF had 8, two named "Aorus.com" / "Aorus Israel instagram"):
+// the plate buttons stay inside the 3D stage and don't cover Wireframe / Center or the close / prev / next buttons.
+test('3D view: many plate buttons with long names stay inside the view', async ({ app }, testInfo) => {
+  await openModel(app);
+  await app.locator('#plates').evaluate((pe) => {
+    const names = ['Aorus.com', 'Aorus Israel instagram with a much longer name than fits', '', '', '', '', '', ''];
+    pe.innerHTML = names.map((n, i) => `<button class="btn small" title="${n}">Plate ${i + 1}${n ? ` · ${n}` : ''}</button>`).join('') + '<button class="btn small on">All</button>';
+    pe.classList.remove('hidden');
+  });
+  await shot(app, testInfo, 'model-plates');
+  const stage = await rect(app.locator('.stage'));
+  const row = await rect(app.locator('#plates'));
+  expect(row.left >= stage.left - 1 && row.right <= stage.right + 1, `plate row ${JSON.stringify(row)} inside the stage ${JSON.stringify(stage)}`).toBe(true);
+  for (const b of await app.locator('#plates .btn').all()) {
+    const r = await rect(b);
+    expect(r.right - r.left <= stage.right - stage.left, 'a plate button is never wider than the view').toBe(true);
+  }
+  for (const sel of ['.stage .tools .btn', '.stage .nav .btn']) {
+    for (const b of await app.locator(sel).all()) {
+      const r = await rect(b);
+      expect(overlap(row, r), `plate row ${JSON.stringify(row)} overlaps ${sel} ${JSON.stringify(r)}`).toBe(false);
+    }
+  }
+  // the buttons take at most two rows of the view, not the whole model
+  expect(row.bottom - row.top, 'plate buttons height').toBeLessThanOrEqual(80);
+});

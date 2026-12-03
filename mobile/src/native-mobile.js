@@ -8,6 +8,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { FileTransfer } from '@capacitor/file-transfer';
 import { Network } from '@capacitor/network';
 import cloudLib from '../../app/bambu-cloud.js';
+import makerworld from '../../app/makerworld.js';
 import i18n from '../../app/i18n.js';
 import liveMobile from './live-mobile.js';
 import { DEMO_BASE, DEMO_TOKEN, DEMO_EMAIL, isDemoKey, demoFetch, DemoSocket } from './demo.js';
@@ -43,6 +44,7 @@ async function nativeFetch(url, o = {}) {
       getSetCookie: () => { const v = hdr['set-cookie']; return v == null ? [] : Array.isArray(v) ? v : String(v).split(/,(?=\s*[\w-]+=)/); },
     },
     text: async () => (typeof raw === 'string' ? raw : JSON.stringify(raw == null ? '' : raw)),
+    json: async () => (typeof raw === 'string' ? JSON.parse(raw) : raw),
     arrayBuffer: async () => (typeof raw === 'string' ? toBytes(raw).buffer : new ArrayBuffer(0)),
   };
 }
@@ -697,6 +699,16 @@ window.shelfNative = {
     } } : {}),
   },
   // links open in the phone's browser (Capacitor hands any outside address to Android)
+  // "My MakerWorld models": the same code as the desktop (app/makerworld.js), its requests over native HTTP.
+  // Demo mode never sends the made-up token: only a profile link pasted in settings is looked up.
+  makerworld: {
+    mine: async (o) => {
+      await started;
+      const c = cfg();
+      const use = isDemo(c) ? { ...c, cloud: undefined } : c;
+      return makerworld.mine(use, { refresh: !!(o && o.refresh), fetchImpl: (u, x = {}) => nativeFetch(u, { ...x, signal: undefined, timeout: 15000 }) });
+    },
+  },
   openUrl: async (url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) window.location.href = url; },
   onSync: (cb) => { syncListeners.push(cb); },
 };

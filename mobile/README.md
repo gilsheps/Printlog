@@ -8,7 +8,8 @@ The plan is in [`docs/MOBILE_PLAN.md`](../docs/MOBILE_PLAN.md). This folder is p
 | Bambu sign-in (email + code, password, two-step code) | Choosing a models folder (files are copied into the app instead) |
 | Print history from Bambu Cloud, covers, filters, success/failed | LAN mode, printer discovery, timelapses |
 | Stats and cost (filament + electricity prices) | Camera, alerts |
-| 3D view: the model is downloaded from Bambu when a print is opened | Google Drive archive, MakerWorld "my models", auto-update |
+| 3D view: the model is downloaded from Bambu when a print is opened | Google Drive archive, auto-update |
+| MakerWorld "my models" (same code as the desktop, requests over native HTTP) | |
 | Live status and the printer screen (Bambu Cloud MQTT over WebSocket, while the app is open) | Background model downloads (nothing runs in the background) |
 | Hebrew / English, light / dark | |
 | STL / 3MF from the phone: the system file picker, and "Open with" / Share → PrintLog from other apps | |
