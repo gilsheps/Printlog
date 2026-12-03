@@ -362,7 +362,7 @@ ipcMain.handle('sync:now', async () => {
 
 /* ---------------- updates: compare with the latest GitHub Release ---------------- */
 const RELEASES = 'https://api.github.com/repos/gilsheps/Printlog/releases/latest'; // public copy of the releases
-const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+const { newer } = require('./version'); // handles pre-release builds (1.1.44-beta.1)
 // "delete all PrintLog data": sign out everywhere, remove settings/caches, optionally the .shelf data in the models folder, then quit
 ipcMain.handle('app:wipe', async (_e, { withLibraryData } = {}) => {
   const c = cfg();
