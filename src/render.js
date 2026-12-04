@@ -1,6 +1,7 @@
 // three.js rendering: off-screen thumbnails and the interactive viewer
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { centredPose, animPose } from './assemble.js';
 
 export function buildGroup(parts) {
   const group = new THREE.Group();
@@ -69,6 +70,39 @@ export function bedLayout(parts, plateCount, bedW = 256, bedD = 256) {
   return { ok, beds };
 }
 
+function meshes(parts) {
+  const objs = new THREE.Group();
+  for (const p of parts) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(p.positions, 3));
+    g.computeVertexNormals();
+    objs.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide })));
+  }
+  return objs;
+}
+function bedColors() {
+  const css = getComputedStyle(document.documentElement);
+  return {
+    major: new THREE.Color(css.getPropertyValue('--plate-major').trim() || '#555'),
+    minor: new THREE.Color(css.getPropertyValue('--plate-minor').trim() || '#333'),
+    fill: css.getPropertyValue('--plate-fill').trim() || '#222',
+  };
+}
+// one build plate (model x/y rectangle) drawn on the floor of the scene
+function addBed(group, b, { major, minor, fill, opacity = 1 }, all) {
+  const cx = b.x + b.w / 2, cz = -(b.y + b.d / 2);
+  const grid = new THREE.GridHelper(Math.max(b.w, b.d), Math.round(Math.max(b.w, b.d) / 16), major, minor);
+  grid.material.transparent = true; grid.material.opacity = 0.7 * opacity;
+  grid.scale.set(b.w / Math.max(b.w, b.d), 1, b.d / Math.max(b.w, b.d));
+  grid.position.set(cx, 0, cz);
+  group.add(grid);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: 0.6 * opacity }));
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.set(cx, -0.05, cz);
+  group.add(plane);
+  if (all) all.expandByPoint(new THREE.Vector3(b.x, 0, -b.y)).expandByPoint(new THREE.Vector3(b.x + b.w, 0, -(b.y + b.d)));
+}
+
 function disposeGroup(group) {
   group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
 }
@@ -115,8 +149,15 @@ export class Viewer {
     this.ro.observe(container);
     this.resize();
     this.running = true;
-    const loop = () => {
+    const loop = (now) => {
       if (!this.running) return;
+      if (this.asmPlay) {
+        const a = this.asmPlay;
+        const t = Math.min(1, ((now || performance.now()) - a.t0) / a.dur);
+        this.setAssemblyT(t);
+        if (t >= 1) this.asmPlay = null;
+        if (a.onTick) a.onTick(t, !this.asmPlay);
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
       this.raf = requestAnimationFrame(loop);
@@ -146,35 +187,14 @@ export class Viewer {
   }
   // Bambu-style: objects stay where they are on the bed; one bed per plate
   showOnBeds(parts, beds) {
-    if (this.group) { this.scene.remove(this.group); disposeGroup(this.group); }
+    this.clear();
     const group = new THREE.Group();
-    const objs = new THREE.Group();
-    for (const p of parts) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(p.positions, 3));
-      g.computeVertexNormals();
-      objs.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide })));
-    }
+    const objs = meshes(parts);
     objs.rotation.x = -Math.PI / 2; // model (x, y, z) -> three (x, z, -y)
     group.add(objs);
-    const css = getComputedStyle(document.documentElement);
-    const major = new THREE.Color(css.getPropertyValue('--plate-major').trim() || '#555');
-    const minor = new THREE.Color(css.getPropertyValue('--plate-minor').trim() || '#333');
-    const fill = css.getPropertyValue('--plate-fill').trim() || '#222';
+    const { major, minor, fill } = bedColors();
     const all = new THREE.Box3();
-    for (const b of beds) {
-      const cx = b.x + b.w / 2, cz = -(b.y + b.d / 2);
-      const grid = new THREE.GridHelper(Math.max(b.w, b.d), Math.round(Math.max(b.w, b.d) / 16), major, minor);
-      grid.material.transparent = true; grid.material.opacity = 0.7;
-      grid.scale.set(b.w / Math.max(b.w, b.d), 1, b.d / Math.max(b.w, b.d));
-      grid.position.set(cx, 0, cz);
-      group.add(grid);
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: 0.6 }));
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set(cx, -0.05, cz);
-      group.add(plane);
-      all.expandByPoint(new THREE.Vector3(b.x, 0, -b.y)).expandByPoint(new THREE.Vector3(b.x + b.w, 0, -(b.y + b.d)));
-    }
+    for (const b of beds) addBed(group, b, { major, minor, fill }, all);
     group.updateMatrixWorld(true);
     const ob = new THREE.Box3().setFromObject(objs);
     const osize = ob.isEmpty() ? new THREE.Vector3() : ob.getSize(new THREE.Vector3());
@@ -191,9 +211,77 @@ export class Viewer {
     this.resetView();
     return { x: osize.x, y: osize.z, z: osize.y };
   }
+  clear() {
+    if (this.group) { this.scene.remove(this.group); disposeGroup(this.group); }
+    this.group = null;
+    this.asm = null;
+    this.asmPlay = null;
+  }
+  // Assembly: the base plate on its bed, every other chosen plate on its own bed behind it, each
+  // animated from there into its place (assemble.js works out the poses).
+  //   base: { parts, bed }   movers: [{ parts, bed, shift: [dx, dy], box, end, hover }]
+  // Returns the assembled size.
+  showAssembly(base, movers, t = 1) {
+    this.clear();
+    const group = new THREE.Group();
+    const objs = meshes(base.parts);
+    const colors = bedColors();
+    const all = new THREE.Box3();
+    const beds = new THREE.Group();
+    if (base.bed) addBed(beds, base.bed, colors, all);
+    this.asm = movers.map((m, k) => {
+      if (m.bed) addBed(beds, { ...m.bed, x: m.bed.x + m.shift[0], y: m.bed.y + m.shift[1] }, { ...colors, opacity: 0.35 }, all);
+      const outer = new THREE.Group();
+      const inner = meshes(m.parts);
+      const end = centredPose(m.end, m.box);
+      inner.position.set(-end.c.x, -end.c.y, -end.c.z);
+      outer.add(inner);
+      objs.add(outer);
+      const start = centredPose(new THREE.Matrix4().makeTranslation(m.shift[0], m.shift[1], 0), m.box);
+      return { outer, k, start, end, hover: centredPose(m.hover, m.box) };
+    });
+    objs.rotation.x = -Math.PI / 2;
+    group.add(beds, objs);
+    // frame the beds and the whole assembly
+    this.setAssemblyT(1);
+    group.updateMatrixWorld(true);
+    const ob = new THREE.Box3().setFromObject(objs);
+    const done = ob.isEmpty() ? new THREE.Vector3() : ob.getSize(new THREE.Vector3());
+    this.setAssemblyT(0);
+    group.updateMatrixWorld(true);
+    ob.union(new THREE.Box3().setFromObject(objs));
+    if (!ob.isEmpty()) all.union(ob);
+    const c = all.getCenter(new THREE.Vector3());
+    group.position.set(-c.x, 0, -c.z);
+    this.group = group;
+    this.scene.add(group);
+    this.plate.visible = false;
+    const size = all.getSize(new THREE.Vector3());
+    this.radius = Math.max(size.x, size.z, size.y) * 0.62 || 100;
+    this.height = Math.min(done.y, this.radius);
+    this.setWire(this.wire);
+    this.setAssemblyT(t);
+    this.resetView();
+    return { x: done.x, y: done.z, z: done.y };
+  }
+  setAssemblyT(t) {
+    this.asmT = t;
+    for (const a of this.asm || []) {
+      const { p, q } = animPose(a.start, a.hover, a.end, t, a.k);
+      a.outer.position.copy(p);
+      a.outer.quaternion.copy(q);
+    }
+  }
+  // plays from where it is (from the start when it is already assembled); onTick(t, finished)
+  playAssembly(onTick, dur = 4200) {
+    if (!this.asm) return;
+    const from = this.asmT >= 1 ? 0 : this.asmT || 0;
+    this.asmPlay = { t0: performance.now() - from * dur, dur, onTick };
+  }
+  stopAssembly() { this.asmPlay = null; }
   show(parts) {
     this.plate.visible = true;
-    if (this.group) { this.scene.remove(this.group); disposeGroup(this.group); }
+    this.clear();
     const { group, dims, radius, height } = buildGroup(parts);
     this.group = group;
     this.radius = radius;

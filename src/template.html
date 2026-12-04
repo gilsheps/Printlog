@@ -331,6 +331,17 @@ button.cloudbtn:not(.on):hover{color:var(--ink);border-color:var(--accent)}
 .stage .plates .btn.on{border-color:var(--accent);background:var(--accent-soft)}
 /* a long plate name is cut with … (the full name is in the title) instead of running off the view */
 .stage .plates .btn{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+/* assembly mode: the plate picker at the bottom, the play controls above it */
+.stage .plates.asm{flex-direction:column;align-items:stretch;gap:6px}
+.stage .plates .prow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.stage .plates .prow:empty{display:none}
+.stage .plates .asm-ctl{order:-1;flex-wrap:nowrap}
+.stage .plates .asm-ctl input[type=range]{flex:1 1 140px;min-width:100px;max-width:320px;accent-color:var(--accent);height:28px}
+.stage .plates label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(6px);border:1px solid var(--line2);border-radius:8px;padding:2px 9px;white-space:nowrap}
+.stage .plates label select{font:inherit;font-size:13px;border:0;background:transparent;color:var(--ink);max-width:180px;padding:3px 2px}
+.stage .plates label input[type=range]{width:110px;accent-color:var(--accent)}
+.stage .plates .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);display:inline-flex}
+.stage .plates .btn svg{width:13px;height:13px}
 .stage .nav{position:absolute;top:14px;left:14px;display:flex;gap:6px}
 .stage .nav .btn{background:color-mix(in srgb,var(--panel) 85%,transparent)}
 .info{display:flex;flex-direction:column;min-height:0;border-inline-start:1px solid var(--line)}
@@ -519,6 +530,12 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .stage .plates{bottom:56px;right:14px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .stage .plates::-webkit-scrollbar{display:none}
   .stage .plates .btn{flex:none;max-width:62vw}
+  /* assembly: each row scrolls sideways on its own */
+  .stage .plates.asm{overflow:visible}
+  .stage .plates .prow{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .stage .plates .prow::-webkit-scrollbar{display:none}
+  .stage .plates .prow>*{flex:none}
+  .stage .plates .asm-ctl input[type=range]{flex:1 0 110px}
 }
 .card .sub.design{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* statistics + cost view (src/stats.js) */

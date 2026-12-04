@@ -687,5 +687,19 @@
  "MakerWorld לא מאפשר כרגע לטעון את המודלים לתוך האפליקציה": "MakerWorld isn't letting the app load your models right now",
  "אפשר לראות אותם בדף הפרופיל שלך בדפדפן.": "You can see them on your profile page in the browser.",
  "נסה שוב מאוחר יותר.": "Try again later.",
- "הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):": "The button doesn't open your profile? Paste your profile link here (like makerworld.com/en/@yourname):"
+ "הכפתור לא פותח את הפרופיל שלך? הדבק כאן את הקישור לפרופיל (למשל makerworld.com/en/@השם):": "The button doesn't open your profile? Paste your profile link here (like makerworld.com/en/@yourname):",
+ "<button class=\"btn small\" id=\"asm-on\" aria-pressed=\"false\" title=\"איך החלקים מהפלטות מתחברים\">הרכבה</button>": "<button class=\"btn small\" id=\"asm-on\" aria-pressed=\"false\" title=\"How the parts from the plates fit together\">Assemble</button>",
+ "פלטה {}": "Plate {}",
+ "פלטה {} בחריץ {}": "Plate {} in slot {}",
+ "פלטה {} מעל הבסיס": "Plate {} on top of the base",
+ "בחרו את הפלטות שנכנסות לבסיס": "Pick the plates that go into the base",
+ "<button class=\"btn small primary\" id=\"asm-play\">{}<span>הרכב</span></button><input type=\"range\" id=\"asm-t\" min=\"0\" max=\"1000\" value=\"{}\" aria-label=\"שלב ההרכבה\">": "<button class=\"btn small primary\" id=\"asm-play\">{}<span>Assemble</span></button><input type=\"range\" id=\"asm-t\" min=\"0\" max=\"1000\" value=\"{}\" aria-label=\"Assembly step\">",
+ "<button class=\"btn small\" id=\"asm-swap\" title=\"כל חלק עובר לחריץ הבא\">החלף שיוך</button>": "<button class=\"btn small\" id=\"asm-swap\" title=\"Each part moves to the next slot\">Swap slots</button>",
+ "<button class=\"btn small\" id=\"asm-flip\" title=\"הפנים של החלק פונות לצד השני\">הפוך צד</button>": "<button class=\"btn small\" id=\"asm-flip\" title=\"The part faces the other way\">Flip side</button>",
+ "<button class=\"btn small\" id=\"asm-rot\">סובב 90°</button><label class=\"asm-z\">גובה<input type=\"range\" id=\"asm-z\" min=\"-50\" max=\"150\" step=\"1\" value=\"{}\" aria-label=\"גובה החלקים מעל הבסיס (מ״מ)\"></label>": "<button class=\"btn small\" id=\"asm-rot\">Rotate 90°</button><label class=\"asm-z\">Height<input type=\"range\" id=\"asm-z\" min=\"-50\" max=\"150\" step=\"1\" value=\"{}\" aria-label=\"Height of the parts above the base (mm)\"></label>",
+ "<button class=\"btn small on\" id=\"asm-on\" aria-pressed=\"true\" title=\"חזרה לתצוגת הפלטות\">הרכבה</button>": "<button class=\"btn small on\" id=\"asm-on\" aria-pressed=\"true\" title=\"Back to the plates view\">Assemble</button>",
+ "<label class=\"asm-base\">בסיס<select id=\"asm-base\" aria-label=\"פלטת הבסיס\">{}</select></label>": "<label class=\"asm-base\">Base<select id=\"asm-base\" aria-label=\"Base plate\">{}</select></label>",
+ "עצור": "Stop",
+ "מההתחלה": "Replay",
+ "הרכב": "Assemble"
 }

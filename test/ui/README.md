@@ -35,6 +35,7 @@ touch emulation.
 | `phone.spec.js` | toasts inside and centred, pull-to-refresh, no folder message at start (phones only) |
 | `devicefiles.spec.js` | "Open on MakerWorld" in the print dialog and the model's prints tab (design ids injected into the mock's task list via `page.route`); phone only: Files section + "Add files from the device", empty files view button, picking an STL + a .txt (toasts, listed under "On this device", 3D view), cancel, Open with / Share via `shelfNative.deviceFiles._testOpen` |
 | `signin.spec.js` | sign-in screen layout; full e-mail code sign-in; demo mode: sample prints and live status with no request to a server, gone after sign-out (360 phone, he + en) |
+| `assemble.spec.js` | 3D view "Assemble" mode on a synthetic 3-plate 3MF (two plaques, two slotted stands; served via `page.route`): suggested base and plates, pairing in order, swap, stacking without slots (rotate, height), saved per file and reopened assembled, controls inside the view and off the other buttons, layout sweep, accessible names |
 | `sweep-selftest.spec.js` | the layout checker still reports injected overflow |
 
 Every test also fails on any `pageerror` or `console.error` (fixture `errors` in `support/fixtures.js`).
