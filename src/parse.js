@@ -244,12 +244,17 @@ function parseModelSettings(xml) {
   let m;
   while ((m = reObj.exec(xml))) {
     const body = m[2];
-    const entry = { extruder: 0, parts: {}, name: '' };
-    const partsRe = /<part\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/part>/g;
+    const entry = { extruder: 0, parts: {}, subtypes: {}, partNames: {}, name: '' };
+    const partsRe = /<part\s+id="([^"]+)"([^>]*)>([\s\S]*?)<\/part>/g;
     let p;
     while ((p = partsRe.exec(body))) {
-      const e = /key="extruder"\s+value="(\d+)"/.exec(p[2]);
+      const e = /key="extruder"\s+value="(\d+)"/.exec(p[3]);
       if (e) entry.parts[p[1]] = +e[1];
+      // normal_part is printed; negative_part cuts the object, modifier_part / support_* only change settings
+      const st = /\bsubtype="([^"]+)"/.exec(p[2]);
+      if (st) entry.subtypes[p[1]] = st[1];
+      const nm = /key="name"\s+value="([^"]*)"/.exec(p[3]);
+      if (nm) entry.partNames[p[1]] = decodeEntities(nm[1]);
     }
     const stripped = body.replace(/<part[\s\S]*?<\/part>/g, '');
     const e = /key="extruder"\s+value="(\d+)"/.exec(stripped);
@@ -372,6 +377,31 @@ function extractMeta(files) {
   return meta;
 }
 
+// A negative part as an oriented box: its local bounding box carried into bed space (8 corners),
+// and whether the mesh really is a box (every face parallel to a side), which is what a slot cutter is.
+function cutterBox(mesh, matrix) {
+  const { verts, tris } = mesh;
+  if (!verts.length || !tris.length) return null;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < verts.length; i += 3) for (let a = 0; a < 3; a++) { const x = verts[i + a]; if (x < mn[a]) mn[a] = x; if (x > mx[a]) mx[a] = x; }
+  let box = tris.length / 3 <= 2000;
+  for (let t = 0; t < tris.length && box; t += 3) {
+    const a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
+    const ux = verts[b] - verts[a], uy = verts[b + 1] - verts[a + 1], uz = verts[b + 2] - verts[a + 2];
+    const vx = verts[c] - verts[a], vy = verts[c + 1] - verts[a + 1], vz = verts[c + 2] - verts[a + 2];
+    const nx = Math.abs(uy * vz - uz * vy), ny = Math.abs(uz * vx - ux * vz), nz = Math.abs(ux * vy - uy * vx);
+    const L = nx + ny + nz;
+    if (L > 1e-12 && Math.max(nx, ny, nz) < L * 0.999) box = false;
+  }
+  const corners = [];
+  const p = new Vector3();
+  for (let k = 0; k < 8; k++) {
+    p.set(k & 1 ? mx[0] : mn[0], k & 2 ? mx[1] : mn[1], k & 4 ? mx[2] : mn[2]).applyMatrix4(matrix);
+    corners.push(+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4));
+  }
+  return { corners, box };
+}
+
 export function parse3MF(buffer, opts = {}) {
   const u8 = new Uint8Array(buffer);
   // unpack the small files now; the (possibly huge) .model files one at a time, only when needed
@@ -422,6 +452,7 @@ export function parse3MF(buffer, opts = {}) {
   };
   const v = new Vector3();
   let triCount = 0;
+  let itemBox = { min: new Vector3(Infinity, Infinity, Infinity), max: new Vector3(-Infinity, -Infinity, -Infinity) };
 
   const emitMesh = (mesh, matrix, baseExt) => {
     const { verts, tris, paints } = mesh;
@@ -435,12 +466,14 @@ export function parse3MF(buffer, opts = {}) {
         const i = tris[t + k] * 3;
         v.set(verts[i], verts[i + 1], verts[i + 2]).applyMatrix4(matrix);
         g.a[g.n++] = v.x; g.a[g.n++] = v.y; g.a[g.n++] = v.z;
+        itemBox.min.min(v); itemBox.max.max(v);
       }
     }
     triCount += tris.length / 3;
   };
 
-  const visit = (objectid, path, matrix, depth, ext, topSettings) => {
+  const cutters = [];
+  const visit = (objectid, path, matrix, depth, ext, topSettings, itemId) => {
     if (depth > 12) return;
     const model = getModel(path);
     const obj = model.objects.get(objectid);
@@ -448,9 +481,20 @@ export function parse3MF(buffer, opts = {}) {
     if (obj.mesh && obj.mesh.tris.length) emitMesh(obj.mesh, matrix, ext);
     for (const c of obj.components) {
       const childPath = c.path || path;
+      const m = matrix.clone().multiply(c.transform);
+      const sub = topSettings && topSettings.subtypes[c.objectid];
+      if (sub && sub !== 'normal_part') {
+        // not printed: keep a negative part's shape (slots, holes) for the assembly view, draw nothing
+        if (sub === 'negative_part') {
+          const cm = getModel(childPath).objects.get(c.objectid);
+          const box = cm && cm.mesh ? cutterBox(cm.mesh, m) : null;
+          if (box) cutters.push({ plate: curPlate, object: itemId, name: topSettings.partNames[c.objectid] || '', ...box, objBox: itemBox });
+        }
+        continue;
+      }
       let childExt = ext;
       if (topSettings && topSettings.parts[c.objectid]) childExt = topSettings.parts[c.objectid];
-      visit(c.objectid, childPath, matrix.clone().multiply(c.transform), depth + 1, childExt, null);
+      visit(c.objectid, childPath, m, depth + 1, childExt, null, itemId);
     }
   };
 
@@ -458,11 +502,14 @@ export function parse3MF(buffer, opts = {}) {
   for (const it of items) {
     const s = objSettings.get(it.objectid);
     curPlate = plateOf.get(it.objectid) || 0;
-    visit(it.objectid, it.path || rootPath, it.transform.clone(), 0, s ? s.extruder : 0, s);
+    itemBox = { min: new Vector3(Infinity, Infinity, Infinity), max: new Vector3(-Infinity, -Infinity, -Infinity) };
+    visit(it.objectid, it.path || rootPath, it.transform.clone(), 0, s ? s.extruder : 0, s, it.objectid);
   }
   const parts = [...buckets.entries()].filter(([, g]) => g.n).map(([k, g]) => { const i = k.indexOf('|'); return { plate: +k.slice(0, i), color: k.slice(i + 1), positions: g.out() }; });
   const used = [...new Set(parts.map((p) => p.plate))].filter(Boolean).sort((a, b) => a - b);
   meta.plateCount = plates.length;
+  // the printed object each cutter belongs to, as [min x, y, z, max x, y, z] (plain numbers: the result crosses a worker)
+  meta.cutters = cutters.map((c) => ({ ...c, objBox: c.objBox.min.x <= c.objBox.max.x ? [...c.objBox.min.toArray(), ...c.objBox.max.toArray()].map((x) => +x.toFixed(4)) : null }));
   meta.plates = used.length > 1 ? used.map((id) => ({ id, name: (plates.find((p) => p.id === id) || {}).name || '' })) : [];
   if (!parts.length) throw new Error('הקובץ לא מכיל גיאומטריה');
   if (!meta.title && root.metadata.Title) meta.title = root.metadata.Title;
