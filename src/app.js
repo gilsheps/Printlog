@@ -2180,11 +2180,12 @@ function openModal(id) {
     <div class="stage" id="stage">
       <div class="overlay" id="ov"><div class="spin"></div></div>
       <div class="dims hidden" id="dims"></div>
-      <div class="nav"><button class="btn icon-btn" id="close" title="סגור (Esc)">${I.close}</button><button class="btn icon-btn" data-step="-1" title="הקודם">${I.prev}</button><button class="btn icon-btn" data-step="1" title="הבא">${I.next}</button></div>
+      <div class="nav"><button class="btn icon-btn" data-step="-1" title="הקודם">${I.prev}</button><button class="btn icon-btn" data-step="1" title="הבא">${I.next}</button></div>
       <div class="plates hidden" id="plates"></div>
       <div class="tools"><button class="btn small" id="wire" title="רשת">${I.wire}רשת</button><button class="btn small" id="reset" title="מרכז">${I.target}מרכז</button></div>
     </div>
     <div class="info" id="info"></div>
+    <button class="btn icon-btn mclose" id="close" title="סגור (Esc)">${I.close}</button>
   </div></div>`;
   $('#mw').addEventListener('mousedown', (e) => { if (e.target.id === 'mw') closeModal(); });
   $('#close').onclick = closeModal;

@@ -19,7 +19,7 @@ test('3D view: the size line does not cover the close / prev / next buttons and 
   expect(inside(d, v), `#dims outside the viewport ${JSON.stringify(d)}`).toBe(true);
   const stage = await rect(app.locator('.stage'));
   expect(d.left >= stage.left - 1 && d.right <= stage.right + 1, '#dims inside the 3D stage').toBe(true);
-  const btns = app.locator('.stage .nav .btn');
+  const btns = app.locator('.stage .nav .btn, #close');
   expect(await btns.count()).toBeGreaterThanOrEqual(3);
   for (const b of await btns.all()) {
     const r = await rect(b);
@@ -30,23 +30,27 @@ test('3D view: the size line does not cover the close / prev / next buttons and 
   expect(await dims.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
 
-test('3D view: Hebrew has prev/next in the right corner and close in the left; English keeps close first on the left', async ({ app }) => {
+test('3D view: close sits in the dialog\'s left corner; Hebrew has prev/next in the right corner, English right after close', async ({ app }) => {
   await openModel(app);
+  const modal = await rect(app.locator('#modal .modal'));
   const stage = await rect(app.locator('.stage'));
-  const close = await rect(app.locator('.stage #close'));
+  const close = await rect(app.locator('#close'));
   const prev = await rect(app.locator('.stage [data-step="-1"]'));
   const next = await rect(app.locator('.stage [data-step="1"]'));
   const rtl = (await app.evaluate(() => document.documentElement.dir)) === 'rtl';
-  const mid = (stage.left + stage.right) / 2;
+  expect(close.left - modal.left, 'close in the dialog\'s left corner').toBeLessThan(30);
+  expect(close.top - modal.top, 'close at the top').toBeLessThan(30);
+  for (const b of [prev, next]) expect(overlap(close, b), 'close does not cover prev/next').toBe(false);
   if (rtl) {
-    expect(close.right, 'close in the left half').toBeLessThan(mid);
-    expect(prev.left, 'prev in the right half').toBeGreaterThan(mid);
+    expect(stage.right - prev.right, 'prev in the right corner of the view').toBeLessThan(30);
     expect(prev.left, 'prev is right of next').toBeGreaterThan(next.left);
   } else {
     expect(close.left, 'close first').toBeLessThan(prev.left);
     expect(prev.left, 'then prev').toBeLessThan(next.left);
-    expect(next.right, 'all on the left').toBeLessThan(mid);
+    expect(next.right, 'all on the left').toBeLessThan((stage.left + stage.right) / 2);
   }
+  // the name and star are not under the close button
+  for (const sel of ['#mname', '#mfav']) expect(overlap(close, await rect(app.locator(sel))), `close covers ${sel}`).toBe(false);
 });
 
 test('3D view: the print details panel fits the screen', async ({ app }, testInfo) => {
@@ -79,7 +83,7 @@ test('3D view: many plate buttons with long names stay inside the view', async (
     const r = await rect(b);
     expect(r.right - r.left <= stage.right - stage.left, 'a plate button is never wider than the view').toBe(true);
   }
-  for (const sel of ['.stage .tools .btn', '.stage .nav .btn']) {
+  for (const sel of ['.stage .tools .btn', '.stage .nav .btn', '#close']) {
     for (const b of await app.locator(sel).all()) {
       const r = await rect(b);
       expect(overlap(row, r), `plate row ${JSON.stringify(row)} overlaps ${sel} ${JSON.stringify(r)}`).toBe(false);

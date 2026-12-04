@@ -342,13 +342,14 @@ button.cloudbtn:not(.on):hover{color:var(--ink);border-color:var(--accent)}
 .stage .plates label input[type=range]{width:110px;accent-color:var(--accent)}
 .stage .plates .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);display:inline-flex}
 .stage .plates .btn svg{width:13px;height:13px}
-.stage .nav{position:absolute;top:14px;left:14px;display:flex;gap:6px}
+.stage .nav{position:absolute;top:14px;left:54px;display:flex;gap:6px}
+/* close: the dialog's left corner (in Hebrew that's the outer side, over the details panel) */
+.modal{position:relative}
+.modal .mclose{position:absolute;top:14px;left:14px;z-index:3;background:color-mix(in srgb,var(--panel) 85%,transparent)}
 .stage .nav .btn{background:color-mix(in srgb,var(--panel) 85%,transparent)}
-/* Hebrew: prev/next in the right corner (where reading starts), close alone in the left corner, the size line between them
-   (under them on a narrow phone) */
-[dir=rtl] .stage .nav{right:14px;pointer-events:none}
-[dir=rtl] .stage .nav .btn{pointer-events:auto}
-[dir=rtl] .stage .nav #close{order:1;margin-inline-start:auto}
+/* Hebrew: prev/next in the right corner (where reading starts), the size line next to them (under them on a narrow phone) */
+[dir=rtl] .stage .nav{left:auto;right:14px}
+@media (min-width:981px){[dir=rtl] .info-head .row{padding-left:40px}}
 [dir=rtl] .stage .dims{right:96px;max-width:calc(100% - 152px)}
 .info{display:flex;flex-direction:column;min-height:0;border-inline-start:1px solid var(--line)}
 .info-head{padding:16px 18px 0}

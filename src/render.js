@@ -99,6 +99,7 @@ function addBed(group, b, { major, minor, fill, opacity = 1 }, all) {
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.d), new THREE.MeshBasicMaterial({ color: fill, transparent: true, opacity: 0.6 * opacity }));
   plane.rotation.x = -Math.PI / 2;
   plane.position.set(cx, -0.05, cz);
+  plane.userData.bed = true; // the plate stays a plate in wireframe view
   group.add(plane);
   if (all) all.expandByPoint(new THREE.Vector3(b.x, 0, -b.y)).expandByPoint(new THREE.Vector3(b.x + b.w, 0, -(b.y + b.d)));
 }
@@ -176,6 +177,7 @@ export class Viewer {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), new THREE.MeshBasicMaterial({ color: css.getPropertyValue('--plate-fill').trim() || '#222', transparent: true, opacity: 0.55 }));
     plane.rotation.x = -Math.PI / 2;
     plane.position.y = -0.05;
+    plane.userData.bed = true;
     g.add(plane);
     return g;
   }
@@ -303,7 +305,7 @@ export class Viewer {
   }
   setWire(on) {
     this.wire = on;
-    if (this.group) this.group.traverse((o) => { if (o.material) o.material.wireframe = on; });
+    if (this.group) this.group.traverse((o) => { if (o.material && !o.userData.bed) o.material.wireframe = on; });
   }
   destroy() {
     this.running = false;

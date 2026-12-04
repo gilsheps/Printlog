@@ -73,7 +73,7 @@ test('assemble: controls stay inside the view and off the other buttons; no layo
   expect(row.left >= stage.left - 1 && row.right <= stage.right + 1, `controls ${JSON.stringify(row)} inside the stage ${JSON.stringify(stage)}`).toBe(true);
   // each row is on screen (on phones a row scrolls sideways, so a button may be partly scrolled out)
   for (const el of await app.locator('#plates .prow').all()) expect(inside(await rect(el), v), 'controls row on screen').toBe(true);
-  for (const sel of ['.stage .tools .btn', '.stage .nav .btn', '#dims']) {
+  for (const sel of ['.stage .tools .btn', '.stage .nav .btn', '#close', '#dims']) {
     for (const b of await app.locator(sel).all()) {
       const r = await rect(b);
       expect(overlap(row, r), `controls ${JSON.stringify(row)} overlap ${sel} ${JSON.stringify(r)}`).toBe(false);

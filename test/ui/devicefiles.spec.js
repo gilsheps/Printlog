@@ -161,7 +161,7 @@ test.describe('files from the device', () => {
     for (const r of trs) expect(inside(r, v), `toast outside the screen ${JSON.stringify(r)}`).toBe(true);
     await expectNoLayoutProblems(app, '#modal', 'model view of a picked file');
     // listed in the files view, under "On this device"
-    await app.locator('.stage #close').click();
+    await app.locator('#close').click();
     await expect(app.locator('.modal-wrap')).toHaveCount(0);
     await expect(app.locator('#grid .card', { hasText: /tetra/i })).toBeVisible();
     await expect(app.locator('#grid .card', { hasText: /notes/i })).toHaveCount(0);
