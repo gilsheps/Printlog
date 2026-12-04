@@ -344,6 +344,12 @@ button.cloudbtn:not(.on):hover{color:var(--ink);border-color:var(--accent)}
 .stage .plates .btn svg{width:13px;height:13px}
 .stage .nav{position:absolute;top:14px;left:14px;display:flex;gap:6px}
 .stage .nav .btn{background:color-mix(in srgb,var(--panel) 85%,transparent)}
+/* Hebrew: prev/next in the right corner (where reading starts), close alone in the left corner, the size line between them
+   (under them on a narrow phone) */
+[dir=rtl] .stage .nav{right:14px;pointer-events:none}
+[dir=rtl] .stage .nav .btn{pointer-events:auto}
+[dir=rtl] .stage .nav #close{order:1;margin-inline-start:auto}
+[dir=rtl] .stage .dims{right:96px;max-width:calc(100% - 152px)}
 .info{display:flex;flex-direction:column;min-height:0;border-inline-start:1px solid var(--line)}
 .info-head{padding:16px 18px 0}
 .info-head .row{display:flex;align-items:flex-start;gap:8px}
@@ -526,6 +532,7 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .dhead{top:-16px;margin:-16px -16px 0;padding:12px 16px 8px;border-radius:14px 14px 0 0}
   /* 3D view: the size line goes under the close/prev/next buttons instead of behind them */
   .stage .dims{top:62px;max-width:calc(100% - 28px)}
+  [dir=rtl] .stage .dims{right:14px;max-width:calc(100% - 28px)}
   /* plate buttons: one row that scrolls sideways, above Wireframe/Center, so they don't cover the model */
   .stage .plates{bottom:56px;right:14px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .stage .plates::-webkit-scrollbar{display:none}

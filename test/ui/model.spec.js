@@ -30,6 +30,25 @@ test('3D view: the size line does not cover the close / prev / next buttons and 
   expect(await dims.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
 
+test('3D view: Hebrew has prev/next in the right corner and close in the left; English keeps close first on the left', async ({ app }) => {
+  await openModel(app);
+  const stage = await rect(app.locator('.stage'));
+  const close = await rect(app.locator('.stage #close'));
+  const prev = await rect(app.locator('.stage [data-step="-1"]'));
+  const next = await rect(app.locator('.stage [data-step="1"]'));
+  const rtl = (await app.evaluate(() => document.documentElement.dir)) === 'rtl';
+  const mid = (stage.left + stage.right) / 2;
+  if (rtl) {
+    expect(close.right, 'close in the left half').toBeLessThan(mid);
+    expect(prev.left, 'prev in the right half').toBeGreaterThan(mid);
+    expect(prev.left, 'prev is right of next').toBeGreaterThan(next.left);
+  } else {
+    expect(close.left, 'close first').toBeLessThan(prev.left);
+    expect(prev.left, 'then prev').toBeLessThan(next.left);
+    expect(next.right, 'all on the left').toBeLessThan(mid);
+  }
+});
+
 test('3D view: the print details panel fits the screen', async ({ app }, testInfo) => {
   await openModel(app);
   expect(await runSweep(app, { root: '#modal', ignore: ['canvas'] }), 'layout problems in the model view').toEqual([]);
