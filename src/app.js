@@ -68,6 +68,7 @@ const I = {
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>',
   printer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M9 7v6l3 3 3-3V7M7 18h10"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
 };
@@ -114,7 +115,67 @@ const START_ROW = (cur) => `<div class="field" style="display:flex;align-items:c
 // fallback when not signed in to Bambu: the user's MakerWorld profile link, so "My MakerWorld models" knows who they are
 const MW_ROW = (cur) => (native && native.makerworld ? `<div class="field" style="margin:0 0 8px"><label>${_t('פרופיל MakerWorld')}</label><input class="inp ltr" id="omwprof" value="${esc(cur || '')}" placeholder="https://makerworld.com/en/@user_…"><div class="hint">${_t('הקישור לפרופיל שלך ב-MakerWorld. צריך אם לא התחברת לחשבון Bambu, או אם יש לך שם פרופיל משלך (makerworld.com/en/@השם).')}</div></div>` : '');
 
+// the phone: no pop-up messages; every message goes to the notifications list behind the bell in the
+// header, and a red dot on the bell says there is something new
+const NOTES_KEY = 'shelf-notes';
+let notes = null;
+function loadNotes() {
+  if (notes) return notes;
+  try { notes = JSON.parse(localStorage.getItem(NOTES_KEY) || '') || null; } catch { }
+  if (!notes || !Array.isArray(notes.list)) notes = { list: [], unread: false };
+  return notes;
+}
+function saveNotes() { try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { } }
+function addNote(msg, err) {
+  const n = loadNotes();
+  const text = tx(msg);
+  const at = new Date().toISOString();
+  // the same message again (anywhere in the list): one row, moved to the top, with ×N
+  const i = n.list.findIndex((x) => x.text === text);
+  const prev = i >= 0 ? n.list.splice(i, 1)[0] : null;
+  n.list.unshift({ text, err: !!err || !!(prev && prev.err), at, ...(prev ? { n: (prev.n || 1) + 1 } : {}) });
+  n.list.length = Math.min(n.list.length, 50);
+  n.unread = true;
+  saveNotes();
+  renderBell();
+  const open = $('.dialog[data-notes]');
+  if (open) drawNotes(open);
+}
+function renderBell() {
+  const b = $('#notif');
+  if (!b) return;
+  const n = loadNotes();
+  b.classList.toggle('has-new', n.unread);
+  b.title = n.unread ? _t('התראות · יש חדשות') : _t('התראות');
+}
+function drawNotes(d) {
+  const n = loadNotes();
+  $('.nlist', d).innerHTML = n.list.length
+    ? n.list.map((x) => `<div class="note${x.err ? ' err' : ''}"><span class="ndot"></span><div class="ntext">${esc(x.text)}${x.n > 1 ? ` <bdi class="ncount">×${x.n}</bdi>` : ''}</div><div class="nwhen">${esc(fmtAgo(x.at))}</div></div>`).join('')
+    : `<div class="hint" style="margin:8px 0">${_t('אין התראות')}</div>`;
+  const c = $('[data-nclear]', d);
+  if (c) c.disabled = !n.list.length;
+}
+function notesDialog() {
+  const old = $('.dialog[data-notes]');
+  if (old) { old.remove(); return; }
+  const d = document.createElement('div');
+  d.className = 'dialog';
+  d.dataset.notes = '';
+  d.innerHTML = `<div class="box wide notes-box"><div class="dhead"><h3 style="margin:0;flex:1">${_t('התראות')}</h3><button class="btn small ghost" data-nclear>${_t('נקה הכל')}</button><button class="btn icon-btn ghost" data-close>${I.close}</button></div><div class="nlist"></div></div>`;
+  d.addEventListener('click', (e) => {
+    if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
+    if (e.target.closest('[data-nclear]')) { loadNotes().list = []; saveNotes(); drawNotes(d); }
+  });
+  document.body.appendChild(d);
+  drawNotes(d);
+  loadNotes().unread = false;
+  saveNotes();
+  renderBell();
+}
+
 function toast(msg, err) {
+  if (MOBILE) { addNote(msg, err); return; }
   const t = document.createElement('div');
   t.className = 'toast' + (err ? ' err' : '');
   t.textContent = tx(msg);
@@ -1171,6 +1232,12 @@ function renderShell() {
   if (MOBILE) { hideEl($('#theme')); hideEl($('#rescan')); pullToRefresh(); } // theme is in the settings, refresh is a pull-down
   $('#addfiles').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
 
+  if (MOBILE) { // the printer screens are in the menu; the header has the notifications bell instead
+    hideEl($('#ppill'));
+    $('#ppill').insertAdjacentHTML('afterend', `<button class="btn icon-btn ghost" id="notif">${I.bell}<span class="ndot"></span></button>`);
+    $('#notif').onclick = notesDialog;
+    renderBell();
+  }
   $('#ppill').onclick = () => (native && native.sync.printer && S.sync && Object.keys(S.sync.printers || {}).length ? printerScreen() : printerDialog());
   $('#settings').onclick = () => printerDialog();
   // narrow screens (the phone, a small window): the sidebar is hidden; the logo opens it as a drawer

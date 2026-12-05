@@ -89,7 +89,37 @@ const viewport = (page) => page.evaluate(() => ({ w: document.documentElement.cl
 const inside = (r, v, tol = 1) => r.left >= -tol && r.top >= -tol && r.right <= v.w + tol && r.bottom <= v.h + tol;
 const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
-module.exports = { test, expect, waitReady, goView, openDrawer, runSweep, shot, rect, viewport, inside, overlap, isNarrow };
+// the phone build (#app.mobile) shows no pop-up toasts: every message goes to the notifications list behind
+// the bell (localStorage 'shelf-notes'). Elsewhere (a non-mobile renderer) it is a toast as before.
+const isMobile = (page) => page.locator('#app.mobile').count().then((n) => n > 0);
+const noteTexts = (page) => page.evaluate(() => { try { return (JSON.parse(localStorage.getItem('shelf-notes') || 'null') || { list: [] }).list.map((x) => x.text); } catch { return []; } });
+// waits until `text` (string: contained, or RegExp) was shown: in the notifications list on the phone, a toast elsewhere
+async function expectMessage(page, text, opts = {}) {
+  const timeout = opts.timeout || 10000;
+  if (await isMobile(page)) {
+    const has = (list) => list.some((t) => (text instanceof RegExp ? text.test(t) : t.includes(text)));
+    await expect.poll(async () => has(await noteTexts(page)), { message: `"${text}" in the notifications list`, timeout }).toBe(true);
+    await expect(page.locator('#notif')).toHaveClass(/has-new/);
+    await expect(page.locator('#toasts .toast')).toHaveCount(0);
+  } else {
+    await expect(page.locator('#toasts .toast', { hasText: text })).toBeVisible({ timeout });
+  }
+}
+
+// the printer screen the way a user reaches it: the header pill, or on the phone (pill hidden) a printer in the drawer / sidebar
+async function openPrinterScreen(page) {
+  if (await isMobile(page)) {
+    await openDrawer(page);
+    const item = page.locator('aside.side [data-pscreen]').first();
+    await expect(item).toBeVisible();
+    await item.click();
+  } else {
+    await page.locator('#ppill').click();
+  }
+  await expect(page.locator('.box.printer-screen')).toBeVisible();
+}
+
+module.exports = { test, expect, waitReady, isMobile, noteTexts, expectMessage, openPrinterScreen, goView, openDrawer, runSweep, shot, rect, viewport, inside, overlap, isNarrow };
 
 // visible buttons / links / role=button inside `root` with no accessible name (text, aria-label, title, labelledby, img alt)
 async function unnamedButtons(page, root = 'body') {

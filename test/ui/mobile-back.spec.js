@@ -1,10 +1,10 @@
-// The phone build's header (the logo is the menu button, the printer pill is a printer icon with a status-dot
-// badge) and the Android Back button (window.printlogBack, called by MainActivity).
+// The phone build's header (the logo is the menu button; the printer pill is hidden, the printer screens are in
+// the drawer, the notifications bell takes its place: see notifications.spec.js) and the Android Back button (window.printlogBack, called by MainActivity).
 // Runs on the phone-360 projects only (he/en, light/dark), at 390x844.
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { test, expect, rect, viewport, inside, overlap, shot } = require('./support/fixtures');
+const { test, expect, rect, viewport, inside, overlap, shot, openPrinterScreen } = require('./support/fixtures');
 
 test.use({ viewport: { width: 390, height: 844 } });
 test.beforeEach(async ({}, testInfo) => {
@@ -60,42 +60,20 @@ test('phone header: tapping the logo again closes the drawer', async ({ app }) =
   await expect(app.locator('#app.side-open'), `drawer still open after tapping the logo spot (on top there: ${onTop})`).toHaveCount(0);
 });
 
-test('phone header: printer pill is a printer icon with a status-dot badge, inside the header, not overlapping', async ({ app }, testInfo) => {
-  const pill = app.locator('#ppill');
-  const ico = pill.locator('.pico svg');
-  const dot = pill.locator('.pdot');
-  await expect(ico).toBeVisible();
-  await expect(dot).toBeVisible();
-  // one snapshot of all rects (the pill's innerHTML is re-drawn on every printer update, so separate reads
-  // can hit a detached node)
-  const { p, i, d, h } = await pill.evaluate((b) => {
-    const R = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
-    return { p: R(b), i: R(b.querySelector('.pico svg')), d: R(b.querySelector('.pdot')), h: R(document.querySelector('header.top')) };
-  });
-  expect(p.width >= 34 && p.height >= 34, `pill tap target ${Math.round(p.width)}x${Math.round(p.height)}`).toBe(true);
-  // the badge sits inside the pill, in its top corner, and does not hide the icon's centre
-  expect(d.left >= p.left - 1 && d.right <= p.right + 1 && d.top >= p.top - 1 && d.bottom <= p.bottom + 1, `dot ${JSON.stringify(d)} outside the pill ${JSON.stringify(p)}`).toBe(true);
-  expect(d.top < i.top + i.height / 2, 'dot in the top half (a badge)').toBe(true);
-  const cx = i.left + i.width / 2, cy = i.top + i.height / 2;
-  expect(cx >= d.left && cx <= d.right && cy >= d.top && cy <= d.bottom, 'dot covers the icon centre').toBe(false);
-  // the pill text is hidden (icon only), nothing spills
-  expect(await pill.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'pill content overflows').toBe(true);
-  // inside the header and the screen
-  const v = await viewport(app);
-  expect(p.top >= h.top - 1 && p.bottom <= h.bottom + 1, 'pill inside the header').toBe(true);
-  expect(inside(p, v), 'pill inside the screen').toBe(true);
-  for (const sel of ['header.top .logo', 'header.top .search', '#settings']) {
-    const o = await rect(app.locator(sel));
-    expect(overlap(p, o), `pill overlaps ${sel}`).toBe(false);
+test('phone header: the printer pill is hidden, each printer has a screen entry in the drawer', async ({ app }, testInfo) => {
+  await expect(app.locator('#ppill')).toBeHidden();
+  await expect(app.locator('#notif')).toBeVisible();
+  await app.locator('header.top .logo').click();
+  const items = app.locator('aside.side [data-pscreen]');
+  await expect(items).toHaveCount(2); // the mock's two printers
+  for (const it of await items.all()) {
+    await expect(it).toBeVisible();
+    await expect(it.locator('svg')).toBeVisible();
+    await expect(it.locator('.pdot')).toBeAttached();
+    const r = await rect(it);
+    expect(r.height >= 32, `drawer printer item height ${Math.round(r.height)}`).toBe(true);
   }
-  // the badge's centre is actually on top (not under the svg / something else)
-  const hit = await pill.evaluate((b) => { const e = b.querySelector('.pdot'); const r = e.getBoundingClientRect(); const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && (x === e || e.contains(x)); });
-  expect(hit, 'status dot hidden under another element').toBe(true);
-  await shot(app, testInfo, 'mobile-header');
-  // contrast info for the report: the dot colour vs the pill background (not asserted)
-  // (the pill is re-drawn on every printer update, so read the dot through the pill, not a stale handle)
-  const info = await pill.evaluate((b) => { const e = b.querySelector('.pdot'); return { dot: getComputedStyle(e).backgroundColor, cls: e.className, pill: getComputedStyle(b).backgroundColor, ring: getComputedStyle(e).boxShadow, size: getComputedStyle(e).width }; });
-  testInfo.annotations.push({ type: 'dot', description: JSON.stringify(info) });
+  await shot(app, testInfo, 'mobile-drawer-printers');
 });
 
 test('Back: drawer open -> closes it', async ({ app }) => {
@@ -136,8 +114,8 @@ test('Back: settings dialog -> closes it (and only it)', async ({ app }) => {
   expect(await back(app)).toBe(false);
 });
 
-test('Back: printer screen (from the pill) -> closes it', async ({ app }) => {
-  await app.locator('#ppill').click();
+test('Back: printer screen (from the drawer) -> closes it', async ({ app }) => {
+  await openPrinterScreen(app);
   await expect(app.locator('.dialog').first()).toBeVisible();
   expect(await back(app)).toBe(true);
   await expect(app.locator('.dialog')).toHaveCount(0);
