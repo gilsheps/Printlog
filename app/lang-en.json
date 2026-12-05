@@ -837,5 +837,7 @@
  "<label class=\"asm-base\">בסיס<select id=\"asm-base\" aria-label=\"פלטת הבסיס\">{}</select></label>": "<label class=\"asm-base\">Base<select id=\"asm-base\" aria-label=\"Base plate\">{}</select></label>",
  "עצור": "Stop",
  "מההתחלה": "Replay",
- "הרכב": "Assemble"
+ "הרכב": "Assemble",
+ "התחברות ל-Bambu": "Sign in to Bambu",
+ "ההתחברות לא הושלמה בזמן. נסה שוב.": "The sign-in wasn't finished in time. Try again."
 }

@@ -18,6 +18,7 @@ const API = {
   bind: 'https://api.bambulab.com/v1/iot-service/api/user/bind',
   tasks: 'https://api.bambulab.com/v1/user-service/my/tasks',
   preference: 'https://api.bambulab.com/v1/design-user-service/my/preference',
+  profile: 'https://api.bambulab.com/v1/user-service/my/profile',
   projects: 'https://api.bambulab.com/v1/iot-service/api/user/project',
   instance: 'https://api.bambulab.com/v1/design-service/instance',
 };
@@ -136,6 +137,11 @@ class BambuCloud {
     const set = r.headers.getSetCookie ? r.headers.getSetCookie() : [r.headers.get('set-cookie') || ''];
     for (const ck of set) { const m = /(?:^|\s)token=([^;]+)/.exec(ck || ''); if (m) return m[1]; }
     throw new CloudError(_t('ההתחברות הדו-שלבית נכשלה'));
+  }
+  // what "signed in as" shows after a sign-in on the website (no e-mail was typed): the account's e-mail, else its name
+  async accountName() {
+    const { json } = await this.req('GET', this.url('profile'));
+    return String(json.account || json.email || json.name || '');
   }
   async userId() {
     const parts = this.token.split('.');

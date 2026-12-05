@@ -7,6 +7,7 @@ const { GDrive } = require('./gdrive');
 const { Cameras } = require('./camera');
 const makerworld = require('./makerworld');
 const studio = require('./studio');
+const { webLogin } = require('./weblogin');
 const { _t, setLang, getLang } = require('./i18n');
 const historyStore = require('./history-store');
 const paths = require('./paths');
@@ -311,6 +312,14 @@ ipcMain.handle('sync:setConfig', (_e, patch) => {
 });
 ipcMain.handle('sync:login', (_e, a) => engine.login(a));
 ipcMain.handle('sync:verify', (_e, a) => engine.verify(a));
+// sign in on Bambu's own website in a window of the app; the site's sign-in cookie becomes the cloud token
+ipcMain.handle('sync:loginWeb', async (_e, a) => {
+  const region = a && a.region === 'china' ? 'china' : 'global';
+  const r = await webLogin({ BrowserWindow, session: require('electron').session, parent: win, region, title: _t('התחברות ל-Bambu'), log: (m) => engine && engine.log(m) });
+  if (r.cancelled) return { cancelled: true };
+  if (!r.token) return { error: r.error === 'timeout' ? _t('ההתחברות לא הושלמה בזמן. נסה שוב.') : _t('ההתחברות נכשלה') };
+  return engine.loginWithToken(region, r.token);
+});
 ipcMain.handle('sync:logout', () => { const c = cfg(); if (c.cloud) { delete c.cloud.token; delete c.cloud.tokenEnc; } saveCfg(c); engine.start(); return publicState(); });
 ipcMain.handle('sync:discover', () => discover(8000, (m) => engine && engine.log(m)));
 // play a timelapse the window can't (the .avi of P1 printers) in the system player

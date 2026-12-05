@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('shelfNative', {
     getState: () => ipcRenderer.invoke('sync:state'),
     setConfig: (patch) => ipcRenderer.invoke('sync:setConfig', patch),
     login: (a) => ipcRenderer.invoke('sync:login', a),
+    loginWeb: (a) => ipcRenderer.invoke('sync:loginWeb', a), // sign in on the Bambu website (Google / Apple / Facebook too)
     fetchModel: (key) => ipcRenderer.invoke('sync:fetchModel', key),
     prefetch: (keys) => ipcRenderer.invoke('sync:prefetch', keys),
     printer: (serial) => ipcRenderer.invoke('sync:printer', serial),

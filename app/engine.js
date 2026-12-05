@@ -784,6 +784,15 @@ class Engine {
       return this.finishLogin(p.cloud, p.email, token);
     } catch (e) { return { error: e.message }; }
   }
+  // a token from the Bambu website (app/weblogin.js): checked by the same calls a password sign-in makes
+  async loginWithToken(region, token) {
+    const cloud = new BambuCloud(region || 'global');
+    cloud.token = token;
+    try {
+      const email = await cloud.accountName().catch(() => '');
+      return await this.finishLogin(cloud, email, token);
+    } catch (e) { return { error: e.message }; }
+  }
   async finishLogin(cloud, email, token) {
     cloud.token = token;
     const cfg = this.getConfig();
