@@ -29,6 +29,7 @@ const test = base.test.extend({
   lang: ['he', { option: true }],
   theme: ['light', { option: true }],
   device: ['phone', { option: true }], // phone | tablet | desktop
+  loginWeb: [null, { option: true }], // options for installLoginWeb (a fake native.sync.loginWeb), null = none
 
   // every page error or console error fails the test that caused it
   errors: [async ({ page }, use, testInfo) => {
@@ -40,7 +41,8 @@ const test = base.test.extend({
   }, { auto: true }],
 
   // a page with the app signed in to the fake Bambu Cloud, history synced, settled
-  app: async ({ page, context, lang, theme, errors }, use) => {
+  app: async ({ page, context, lang, theme, loginWeb, errors }, use) => {
+    if (loginWeb) await installLoginWeb(context, loginWeb);
     const cfg = { library: true, mode: 'cloud', cloud: { email: 'tester@example.com', region: 'global', user: 'u_1000001' }, printers: PRINTERS, options: { lang, notify: false, intervalMin: 10 } };
     await context.addInitScript(seedScript, { cfg, token: TOKEN, theme });
     await page.goto(BASE + '/');
@@ -138,3 +140,33 @@ async function unnamedButtons(page, root = 'body') {
   }, root);
 }
 module.exports.unnamedButtons = unnamedButtons;
+
+// "Sign in through the Bambu website" (native.sync.loginWeb, Android only: the web build has none).
+// Call before page.goto: wraps window.shelfNative when native-mobile.js sets it and adds a fake loginWeb.
+// Control it in the page through window.__lw: { mode: 'ok' | 'error' | 'cancelled', error, hold, calls, release() }.
+//   ok: signs in to the fake Bambu Cloud the same way finishLogin does (code sign-in, code 123456), so the app
+//       really has an account; error: returns { error }; cancelled: { cancelled: true }.
+//   hold: true keeps the call waiting until window.__lw.release() (to see the busy label).
+async function installLoginWeb(context, opts = {}) {
+  await context.addInitScript((o) => {
+    const W = window.__lw = { mode: o.mode || 'ok', error: o.error || '', hold: !!o.hold, calls: [], release: null };
+    let real;
+    Object.defineProperty(window, 'shelfNative', {
+      configurable: true,
+      get: () => real,
+      set: (v) => {
+        real = v;
+        if (!v || !v.sync) return;
+        v.sync.loginWeb = async (a) => {
+          W.calls.push(JSON.parse(JSON.stringify(a === undefined ? null : a)));
+          if (W.hold) await new Promise((r) => { W.release = r; });
+          if (W.mode === 'cancelled') return { cancelled: true };
+          if (W.mode === 'error') return { error: W.error };
+          const r = await v.sync.login({ email: 'tester@example.com', password: '', region: 'global', codeOnly: true });
+          return r && r.need ? v.sync.verify({ step: r.need, code: '123456' }) : r;
+        };
+      },
+    });
+  }, opts);
+}
+module.exports.installLoginWeb = installLoginWeb;

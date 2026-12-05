@@ -489,9 +489,30 @@ async function login({ email, password, region, codeOnly }) {
     }
     const j = await cloud.loginPassword(email, password);
     if (j.accessToken) return finishLogin(cloud, email, j.accessToken);
-    if (j.loginType === 'verifyCode') { await cloud.sendEmailCode(email); pending = { cloud, email }; return { need: 'code' }; }
+    // Bambu already e-mailed the code with this answer: asking again sends a second e-mail (and may void the first code)
+    if (j.loginType === 'verifyCode') { pending = { cloud, email }; return { need: 'code' }; }
     if (j.loginType === 'tfa') { pending = { cloud, email, tfaKey: j.tfaKey }; return { need: 'tfa' }; }
     return { error: _t('תגובה לא מוכרת מהענן') };
+  } catch (e) { return { error: e.message }; }
+}
+// "Sign in through the Bambu website": for accounts made with Apple / Facebook / Google. The site's own sign-in page
+// opens in a window inside the app (BambuWebPlugin); its token cookie finishes the sign-in like a password would.
+const BambuWeb = registerPlugin('BambuWeb');
+async function loginWeb({ region } = {}) {
+  const cloud = cloudFor({ cloud: { region: region || 'global' } });
+  try {
+    const r = await BambuWeb.signIn({ region: cloud.region, title: _t('כניסה דרך האתר של Bambu'), close: _t('סגור') });
+    if (r.cancelled) return { cancelled: true };
+    if (r.error === 'google-blocked') return { error: _t('Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ "שלח לי קוד למייל" עם המייל של חשבון ה-Bambu.') };
+    if (!r.token) return { error: _t('ההתחברות נכשלה') };
+    cloud.token = r.token;
+    let email = '';
+    try {
+      const base = cloud.url('preference').replace(/\/v1\/.*/, '');
+      const { json } = await cloud.req('GET', base + '/v1/user-service/my/profile');
+      email = json.account || json.email || '';
+    } catch { }
+    return finishLogin(cloud, email, r.token);
   } catch (e) { return { error: e.message }; }
 }
 async function verify({ step, code }) {
@@ -667,6 +688,7 @@ window.shelfNative = {
       return publicState();
     },
     login: async (a) => { await started; return login(a); },
+    ...(IS_NATIVE ? { loginWeb: async (a) => { await started; return loginWeb(a); } } : {}),
     demo: async () => { await started; return loginDemo(); },
     verify: (a) => verify(a),
     logout: async () => {

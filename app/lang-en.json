@@ -839,5 +839,8 @@
  "מההתחלה": "Replay",
  "הרכב": "Assemble",
  "התחברות ל-Bambu": "Sign in to Bambu",
- "ההתחברות לא הושלמה בזמן. נסה שוב.": "The sign-in wasn't finished in time. Try again."
+ "ההתחברות לא הושלמה בזמן. נסה שוב.": "The sign-in wasn't finished in time. Try again.",
+ "מחכה לאתר של Bambu…": "Waiting for the Bambu website…",
+ "כניסה דרך האתר של Bambu": "Sign in through the Bambu website",
+ "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead."
 }
