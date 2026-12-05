@@ -462,7 +462,7 @@ function renderPrinterPill() {
   const perr = printers.map((x) => x.conn === 'error' && x.error).find(Boolean);
   el.title = tx(perr || '') || _t('חיבור למדפסת');
   el.className = 'btn ppill';
-  el.innerHTML = `<span class="pdot ${dot}"></span><span>${esc(text)}</span>`;
+  el.innerHTML = `${MOBILE ? `<span class="pico">${I.printer}</span>` : ''}<span class="pdot ${dot}"></span><span>${esc(text)}</span>`;
 }
 
 function fmtAgo(iso) {
@@ -1175,7 +1175,16 @@ function renderShell() {
   $('#settings').onclick = () => printerDialog();
   // narrow screens (the phone, a small window): the sidebar is hidden; the logo opens it as a drawer
   const narrow = () => matchMedia('(max-width:760px)').matches;
-  $('header.top .logo').onclick = () => { if (narrow()) $('#app').classList.toggle('side-open'); };
+  if (MOBILE) $('#app').classList.add('mobile');
+  const logo = $('header.top .logo');
+  logo.onclick = () => {
+    if (!narrow()) return;
+    // the phone: the drawer opens under the header, so the logo stays there to close it again
+    if (MOBILE) $('#app').style.setProperty('--hdr', `${Math.round($('header.top').getBoundingClientRect().bottom)}px`);
+    $('#app').classList.toggle('side-open');
+  };
+  if (MOBILE) { logo.setAttribute('role', 'button'); logo.setAttribute('aria-label', _t('תפריט')); }
+  window.printlogBack = goBack; // the Android Back button asks this first (MainActivity)
   $('#side').addEventListener('click', (e) => { if (e.target.closest('button')) $('#app').classList.remove('side-open'); });
   $('#main').addEventListener('click', () => $('#app').classList.remove('side-open'));
   markSettingsUpdate();
@@ -2217,6 +2226,31 @@ function closeModal() {
   S.open = null;
   $('#modal').innerHTML = '';
   renderAll();
+}
+// Android Back: undo the last thing that is open (a dialog, the 3D view, the menu, the search, a filter,
+// a selection), the same as its close button. Returns false when nothing is open, and then the app exits.
+function goBack() {
+  const ds = [...document.querySelectorAll('.dialog')];
+  const d = ds[ds.length - 1];
+  if (d) {
+    const b = d.querySelector('[data-close]') || d.querySelector('[data-no]');
+    if (b) b.click();
+    else d.dispatchEvent(new MouseEvent('click', { bubbles: true })); // a plain dialog closes on its backdrop
+    if (d.isConnected) d.remove();
+    return true;
+  }
+  if (S.open) { closeModal(); return true; }
+  const app = $('#app');
+  if (app && app.classList.contains('side-open')) { app.classList.remove('side-open'); return true; }
+  const q = $('#q');
+  if (q && (S.q || document.activeElement === q)) {
+    q.blur();
+    if (S.q) { S.q = ''; q.value = ''; renderGrid(); renderToolbar(); }
+    return true;
+  }
+  if (S.selected && S.selected.size) { S.selected.clear(); renderGrid(); renderBulk(); return true; }
+  if (S.tag || S.folder != null || S.src) { S.view = 'all'; S.tag = null; S.folder = null; S.src = null; renderAll(); return true; }
+  return false;
 }
 function stepModel(d) {
   if (!S.open || !S.visible) return;

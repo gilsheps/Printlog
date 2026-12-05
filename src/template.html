@@ -506,6 +506,16 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .search input{padding-inline-end:10px}
   header.top .ppill .pdot{display:inline-block}
   header.top .ppill{min-height:34px;justify-content:center} /* icon-only: still a comfortable tap target */
+  /* the phone: the logo itself opens the menu (no extra menu icon); the printer button is a printer icon
+     with its status dot as a badge, so it reads as the printer */
+  #app.mobile header.top .logo::after{display:none}
+  #app.mobile.side-open header.top{position:relative;z-index:46}
+  #app.mobile.side-open aside.side{top:var(--hdr,0px);padding-top:14px}
+  #app.mobile header.top .ppill{position:relative;width:38px;padding:0}
+  #app.mobile header.top .ppill .pico{display:grid;place-items:center}
+  #app.mobile header.top .ppill .pico svg{width:20px;height:20px}
+  #app.mobile header.top .ppill .pdot{position:absolute;top:4px;inset-inline-end:4px;box-shadow:0 0 0 2px var(--panel)}
+  #app.mobile header.top .ppill .pdot.run{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ok-soft)}
 }
 /* phone (portrait or landscape): messages centred at the bottom, across the screen */
 @media (max-width: 600px), (max-height: 500px) and (pointer: coarse){

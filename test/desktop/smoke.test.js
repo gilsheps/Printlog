@@ -396,6 +396,23 @@ async function runLan(cred) {
       await h.shot('12_narrow_stats.png');
       await h.size(1360, 860);
     });
+    // below 760px the desktop keeps its menu icon (the hamburger ::after on the logo); the phone-only
+    // header (#app.mobile: no hamburger, printer icon in the pill) must not leak in
+    await check('narrow window 700x700: logo shows the hamburger and opens the drawer, no phone header', async () => {
+      await h.size(700, 700);
+      await sleep(300);
+      assert(await win.evaluate(() => matchMedia('(max-width:760px)').matches), 'max-width:760px does not match at 700px');
+      assert(!(await win.evaluate(() => !!document.querySelector('#app.mobile'))), '#app has the phone-only "mobile" class');
+      const after = await win.evaluate(() => { const s = getComputedStyle(document.querySelector('header.top .logo'), '::after'); return { display: s.display, content: s.content, w: s.width }; });
+      assert(after.display !== 'none' && after.content !== 'none' && after.content !== 'normal' && parseFloat(after.w) > 0, `no hamburger on the logo: ${JSON.stringify(after)}`);
+      assert(!(await win.evaluate(() => !!document.querySelector('#ppill .pico'))), 'phone printer icon in the desktop pill');
+      await win.click('header.top .logo');
+      await win.waitForSelector('#app.side-open aside.side', { state: 'visible', timeout: 3000 });
+      await h.shot('13_narrow700_drawer.png');
+      await win.evaluate(() => document.querySelector('#app').classList.remove('side-open'));
+      await h.size(1360, 860);
+      return JSON.stringify(after);
+    });
     if (printer) await check('LAN: engine reconnected after each settings save', async () => { assert(printer.connects >= 2, `${printer.connects} connect(s)`); return `${printer.connects} connects`; });
 
     await check('run 1 (LAN): no pageerror in the renderer', async () => { assert(!h.pageErrors.length, h.pageErrors.join(' | ')); });
