@@ -21,6 +21,9 @@ test('no pop-up toasts on the phone: a message goes to the notifications list', 
 
 test('pull-to-refresh: dragging down from the top shows the indicator and refreshes', async ({ app, lang }) => {
   await expect(app.locator('.ptr')).toBeAttached();
+  // the start-up import may still run: a pull then joins it and gets its 46 new prints, so no "no new prints".
+  // Let it finish first (syncNow returns the running sync, or runs one more that adds nothing).
+  await app.evaluate(() => window.shelfNative.sync.syncNow());
   const m = await rect(app.locator('#main'));
   const x = Math.round((m.left + m.right) / 2), y0 = Math.round(m.top + 30);
   const cdp = await app.context().newCDPSession(app);
@@ -35,7 +38,7 @@ test('pull-to-refresh: dragging down from the top shows the indicator and refres
   await touch('touchEnd', y0 + 200);
   await expect(app.locator('.ptr.on')).toHaveCount(0);
   // the refresh ran: the mock has nothing new
-  await expectMessage(app, lang === 'he' ? 'אין הדפסות חדשות' : /no new prints/i);
+  await expectMessage(app, lang === 'he' ? 'אין הדפסות חדשות' : /no new prints/i, { timeout: 20000 }); // rescan + sync + list, slow under a full parallel run
 });
 
 test('start: the cloud library shows no "no STL / 3MF files in this folder" message', async ({ page, context, lang }) => {
