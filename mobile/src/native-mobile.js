@@ -489,7 +489,8 @@ async function login({ email, password, region, codeOnly }) {
     }
     const j = await cloud.loginPassword(email, password);
     if (j.accessToken) return finishLogin(cloud, email, j.accessToken);
-    if (j.loginType === 'verifyCode') { await cloud.sendEmailCode(email); pending = { cloud, email }; return { need: 'code' }; }
+    // Bambu already e-mailed the code with this answer: asking again sends a second e-mail (and may void the first code)
+    if (j.loginType === 'verifyCode') { pending = { cloud, email }; return { need: 'code' }; }
     if (j.loginType === 'tfa') { pending = { cloud, email, tfaKey: j.tfaKey }; return { need: 'tfa' }; }
     return { error: _t('תגובה לא מוכרת מהענן') };
   } catch (e) { return { error: e.message }; }
