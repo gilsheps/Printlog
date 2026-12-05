@@ -335,8 +335,26 @@ button.cloudbtn:not(.on):hover{color:var(--ink);border-color:var(--accent)}
 .stage .plates .btn.on{border-color:var(--accent);background:var(--accent-soft)}
 /* a long plate name is cut with … (the full name is in the title) instead of running off the view */
 .stage .plates .btn{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.stage .nav{position:absolute;top:14px;left:14px;display:flex;gap:6px}
+/* assembly mode: the plate picker at the bottom, the play controls above it */
+.stage .plates.asm{flex-direction:column;align-items:stretch;gap:6px}
+.stage .plates .prow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.stage .plates .prow:empty{display:none}
+.stage .plates .asm-ctl{order:-1;flex-wrap:nowrap}
+.stage .plates .asm-ctl input[type=range]{flex:1 1 140px;min-width:100px;max-width:320px;accent-color:var(--accent);height:28px}
+.stage .plates label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(6px);border:1px solid var(--line2);border-radius:8px;padding:2px 9px;white-space:nowrap}
+.stage .plates label select{font:inherit;font-size:13px;border:0;background:transparent;color:var(--ink);max-width:180px;padding:3px 2px}
+.stage .plates label input[type=range]{width:110px;accent-color:var(--accent)}
+.stage .plates .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);display:inline-flex}
+.stage .plates .btn svg{width:13px;height:13px}
+.stage .nav{position:absolute;top:14px;left:54px;display:flex;gap:6px}
+/* close: the dialog's left corner (in Hebrew that's the outer side, over the details panel) */
+.modal{position:relative}
+.modal .mclose{position:absolute;top:14px;left:14px;z-index:3;background:color-mix(in srgb,var(--panel) 85%,transparent)}
 .stage .nav .btn{background:color-mix(in srgb,var(--panel) 85%,transparent)}
+/* Hebrew: prev/next in the right corner (where reading starts), the size line next to them (under them on a narrow phone) */
+[dir=rtl] .stage .nav{left:auto;right:14px}
+@media (min-width:981px){[dir=rtl] .info-head .row{padding-left:40px}}
+[dir=rtl] .stage .dims{right:96px;max-width:calc(100% - 152px)}
 .info{display:flex;flex-direction:column;min-height:0;border-inline-start:1px solid var(--line)}
 .info-head{padding:16px 18px 0}
 .info-head .row{display:flex;align-items:flex-start;gap:8px}
@@ -472,6 +490,21 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
 .pstatus a{color:var(--accent);text-decoration:none}.pstatus a:hover{text-decoration:underline}
 .toast{background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:360px;font-size:13.5px;animation:tin .2s ease}
 .toast.err{background:var(--fail);color:#fff}
+/* notifications (the phone): a bell in the header with a red dot when there is something new */
+#notif{position:relative}
+#notif svg{width:19px;height:19px}
+#notif .ndot{display:none;position:absolute;top:5px;inset-inline-end:6px;width:9px;height:9px;border-radius:50%;background:var(--fail);box-shadow:0 0 0 2px var(--panel)}
+#notif.has-new .ndot{display:block}
+.notes-box{max-height:80vh;overflow:auto}
+.notes-box [data-nclear]{min-height:34px}
+.nlist{display:flex;flex-direction:column;margin-top:6px}
+.note{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:10px 2px;border-bottom:1px solid var(--line)}
+.note:last-child{border-bottom:0}
+.note .ndot{width:8px;height:8px;border-radius:50%;background:var(--ink3);margin-top:6px}
+.note.err .ndot{background:var(--fail)}
+.note .ntext{overflow-wrap:anywhere;line-height:1.45}
+.note .ncount{color:var(--ink3);font-size:12px}
+.note .nwhen{color:var(--ink2);font-size:12px;white-space:nowrap;margin-top:2px}
 @keyframes tin{from{opacity:0;transform:translateY(6px)}}
 
 /* pull-to-refresh indicator (the phone) */
@@ -512,6 +545,16 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .search input{padding-inline-end:10px}
   header.top .ppill .pdot{display:inline-block}
   header.top .ppill{min-height:34px;justify-content:center} /* icon-only: still a comfortable tap target */
+  /* the phone: the logo itself opens the menu (no extra menu icon); the printer button is a printer icon
+     with its status dot as a badge, so it reads as the printer */
+  #app.mobile header.top .logo::after{display:none}
+  #app.mobile.side-open header.top{position:relative;z-index:46}
+  #app.mobile.side-open aside.side{top:var(--hdr,0px);padding-top:14px}
+  #app.mobile header.top .ppill{position:relative;width:38px;padding:0}
+  #app.mobile header.top .ppill .pico{display:grid;place-items:center}
+  #app.mobile header.top .ppill .pico svg{width:20px;height:20px}
+  #app.mobile header.top .ppill .pdot{position:absolute;top:4px;inset-inline-end:4px;box-shadow:0 0 0 2px var(--panel)}
+  #app.mobile header.top .ppill .pdot.run{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ok-soft)}
 }
 /* phone (portrait or landscape): messages centred at the bottom, across the screen */
 @media (max-width: 600px), (max-height: 500px) and (pointer: coarse){
@@ -539,10 +582,17 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .dhead{top:-16px;margin:-16px -16px 0;padding:12px 16px 8px;border-radius:14px 14px 0 0}
   /* 3D view: the size line goes under the close/prev/next buttons instead of behind them */
   .stage .dims{top:62px;max-width:calc(100% - 28px)}
+  [dir=rtl] .stage .dims{right:14px;max-width:calc(100% - 28px)}
   /* plate buttons: one row that scrolls sideways, above Wireframe/Center, so they don't cover the model */
   .stage .plates{bottom:56px;right:14px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .stage .plates::-webkit-scrollbar{display:none}
   .stage .plates .btn{flex:none;max-width:62vw}
+  /* assembly: each row scrolls sideways on its own */
+  .stage .plates.asm{overflow:visible}
+  .stage .plates .prow{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .stage .plates .prow::-webkit-scrollbar{display:none}
+  .stage .plates .prow>*{flex:none}
+  .stage .plates .asm-ctl input[type=range]{flex:1 0 110px}
 }
 .card .sub.design{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* statistics + cost view (src/stats.js) */

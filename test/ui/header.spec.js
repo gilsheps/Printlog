@@ -1,11 +1,16 @@
 // Checks 2 and 8: the header on the phone, tap targets, and accessible names of buttons.
 'use strict';
-const { test, expect, rect, viewport, inside, unnamedButtons, shot } = require('./support/fixtures');
+const { test, expect, rect, viewport, inside, unnamedButtons, shot, isMobile } = require('./support/fixtures');
 
-test('header: search, printer pill and settings are visible; refresh and theme are hidden', async ({ app }, testInfo) => {
+// the phone build hides the printer pill (printer screens are in the drawer) and shows the notifications bell
+const pillOrBell = async (page) => ((await isMobile(page)) ? '#notif' : '#ppill');
+
+test('header: search, printer pill (phone: the bell) and settings are visible; refresh and theme are hidden', async ({ app }, testInfo) => {
   await shot(app, testInfo, 'header');
   const v = await viewport(app);
-  for (const sel of ['header.top .search', '#q', '#ppill', '#settings']) {
+  const pb = await pillOrBell(app);
+  if (pb === '#notif') await expect(app.locator('#ppill'), 'printer pill hidden on the phone').toBeHidden();
+  for (const sel of ['header.top .search', '#q', pb, '#settings']) {
     const loc = app.locator(sel);
     await expect(loc, `${sel} visible`).toBeVisible();
     const r = await rect(loc);
@@ -16,7 +21,7 @@ test('header: search, printer pill and settings are visible; refresh and theme a
   await expect(app.locator('#rescan')).toBeHidden();
   await expect(app.locator('#theme')).toBeHidden();
   // nothing in the header overlaps: search / pill / settings side by side
-  const [s, p, g] = await Promise.all(['header.top .search', '#ppill', '#settings'].map((x) => rect(app.locator(x))));
+  const [s, p, g] = await Promise.all(['header.top .search', pb, '#settings'].map((x) => rect(app.locator(x))));
   const apart = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1;
   expect(apart(s, p) && apart(p, g) && apart(s, g), 'header items overlap').toBe(true);
 });
@@ -24,7 +29,7 @@ test('header: search, printer pill and settings are visible; refresh and theme a
 test('header: tap targets are at least 32x32 on touch screens', async ({ app, device }) => {
   test.skip(device === 'desktop', 'touch screens only');
   const small = [];
-  for (const sel of ['header.top .logo', '#ppill', '#settings', '#q']) {
+  for (const sel of ['header.top .logo', await pillOrBell(app), '#settings', '#q']) {
     const r = await rect(app.locator(sel));
     if (r.width < 32 || r.height < 32) small.push(`${sel} ${Math.round(r.width)}x${Math.round(r.height)}`);
   }

@@ -271,6 +271,15 @@ async function runLan(cred) {
     await check('desktop UI: header controls are visible (not hidden by phone code)', async () => {
       await mustBeVisible(win, ['#rescan', '#theme', '#settings', '#ppill', '.folder-chip', 'header.top label:has(#addfiles)', '#q']);
     });
+    // the phone puts messages behind a bell (#notif) instead of toasts; the desktop keeps the pill and toasts
+    await check('desktop UI: no phone notifications bell; printer pill shown; messages are toasts, not stored notes', async () => {
+      assert((await win.locator('#notif').count()) === 0, 'phone-only notifications bell #notif on the desktop');
+      assert((await win.locator('.dialog[data-notes]').count()) === 0, 'notifications dialog on the desktop');
+      const r = await win.locator('#ppill').evaluate((e) => { const b = e.getBoundingClientRect(); return { w: b.width, h: b.height, next: e.nextElementSibling && e.nextElementSibling.id }; });
+      assert(r.w > 20 && r.h > 20, 'printer pill squeezed / hidden: ' + JSON.stringify(r));
+      assert(r.next !== 'notif', 'bell inserted after the pill');
+      return JSON.stringify(r);
+    });
     await check('desktop UI: no phone-only "Add files from the device"; local source reads "on this computer"', async () => {
       assert(!(await win.evaluate(() => !!(window.shelfNative && window.shelfNative.deviceFiles))), 'shelfNative.deviceFiles exists on the desktop');
       assert((await win.locator('[data-devfiles], #devicefiles-input').count()) === 0, 'phone-only device files button / input on the desktop');
@@ -418,6 +427,10 @@ async function runLan(cred) {
       await win.click('.settings [data-save]');
       await win.waitForSelector('.dialog .settings', { state: 'detached', timeout: 5000 });
       await win.waitForSelector('.toast', { timeout: 5000 });
+      // the desktop shows the toast and does not store it as a phone notification
+      assert(await win.evaluate(() => !!document.querySelector('#toasts .toast')), 'toast not inside #toasts');
+      assert(!(await win.evaluate(() => localStorage.getItem('shelf-notes'))), 'desktop stored a phone notification (shelf-notes)');
+      assert((await win.locator('#notif').count()) === 0, '#notif appeared after a message');
       const c = JSON.parse(fs.readFileSync(path.join(prof.userData, 'config.json'), 'utf8'));
       assert(c.options.alertFirstLayer === false, 'alertFirstLayer not saved');
       assert(c.mode === 'lan' && c.printers[0] && c.printers[0].ip === '127.0.0.1', 'mode/printers changed by save');
@@ -539,6 +552,24 @@ async function runLan(cred) {
       await nav(win, 'stats');
       await h.shot('12_narrow_stats.png');
       await h.size(1360, 860);
+    });
+    // below 760px the desktop keeps its menu icon (the hamburger ::after on the logo); the phone-only
+    // header (#app.mobile: no hamburger, printer icon in the pill) must not leak in
+    await check('narrow window 700x700: logo shows the hamburger and opens the drawer, no phone header', async () => {
+      await h.size(700, 700);
+      await sleep(300);
+      assert(await win.evaluate(() => matchMedia('(max-width:760px)').matches), 'max-width:760px does not match at 700px');
+      assert(!(await win.evaluate(() => !!document.querySelector('#app.mobile'))), '#app has the phone-only "mobile" class');
+      const after = await win.evaluate(() => { const s = getComputedStyle(document.querySelector('header.top .logo'), '::after'); return { display: s.display, content: s.content, w: s.width }; });
+      assert(after.display !== 'none' && after.content !== 'none' && after.content !== 'normal' && parseFloat(after.w) > 0, `no hamburger on the logo: ${JSON.stringify(after)}`);
+      assert(!(await win.evaluate(() => !!document.querySelector('#ppill .pico'))), 'phone printer icon in the desktop pill');
+      assert((await win.locator('#notif').count()) === 0, 'phone notifications bell in the narrow desktop header');
+      await win.click('header.top .logo');
+      await win.waitForSelector('#app.side-open aside.side', { state: 'visible', timeout: 3000 });
+      await h.shot('13_narrow700_drawer.png');
+      await win.evaluate(() => document.querySelector('#app').classList.remove('side-open'));
+      await h.size(1360, 860);
+      return JSON.stringify(after);
     });
     if (printer) await check('LAN: engine reconnected after each settings save', async () => { assert(printer.connects >= 2, `${printer.connects} connect(s)`); return `${printer.connects} connects`; });
 

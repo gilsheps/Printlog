@@ -3,6 +3,7 @@ import { Library, kvGet, kvSet, uid, baseName, dirName, stripExt, prettyName } f
 import { parseModel, read3MFMeta, fileKind } from './parse.js';
 import { printerScreenHTML } from './printer.js';
 import { renderThumbnail, Viewer, bedLayout } from './render.js';
+import { findSlots, fitEdge, boxOf, planAssembly, startShifts } from './assemble.js';
 import { readSyncFile, importPrints, attach, norm, isGeneric, entryResult } from './sync.js';
 import helperSrc from '../helper/shelf_sync.py';
 import { native, NativeDirHandle, toBlob } from './native.js';
@@ -68,6 +69,7 @@ const I = {
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>',
   printer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M9 7v6l3 3 3-3V7M7 18h10"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
 };
@@ -114,7 +116,67 @@ const START_ROW = (cur) => `<div class="field" style="display:flex;align-items:c
 // fallback when not signed in to Bambu: the user's MakerWorld profile link, so "My MakerWorld models" knows who they are
 const MW_ROW = (cur) => (native && native.makerworld ? `<div class="field" style="margin:0 0 8px"><label>${_t('פרופיל MakerWorld')}</label><input class="inp ltr" id="omwprof" value="${esc(cur || '')}" placeholder="https://makerworld.com/en/@user_…"><div class="hint">${_t('הקישור לפרופיל שלך ב-MakerWorld. צריך אם לא התחברת לחשבון Bambu, או אם יש לך שם פרופיל משלך (makerworld.com/en/@השם).')}</div></div>` : '');
 
+// the phone: no pop-up messages; every message goes to the notifications list behind the bell in the
+// header, and a red dot on the bell says there is something new
+const NOTES_KEY = 'shelf-notes';
+let notes = null;
+function loadNotes() {
+  if (notes) return notes;
+  try { notes = JSON.parse(localStorage.getItem(NOTES_KEY) || '') || null; } catch { }
+  if (!notes || !Array.isArray(notes.list)) notes = { list: [], unread: false };
+  return notes;
+}
+function saveNotes() { try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { } }
+function addNote(msg, err) {
+  const n = loadNotes();
+  const text = tx(msg);
+  const at = new Date().toISOString();
+  // the same message again (anywhere in the list): one row, moved to the top, with ×N
+  const i = n.list.findIndex((x) => x.text === text);
+  const prev = i >= 0 ? n.list.splice(i, 1)[0] : null;
+  n.list.unshift({ text, err: !!err || !!(prev && prev.err), at, ...(prev ? { n: (prev.n || 1) + 1 } : {}) });
+  n.list.length = Math.min(n.list.length, 50);
+  n.unread = true;
+  saveNotes();
+  renderBell();
+  const open = $('.dialog[data-notes]');
+  if (open) drawNotes(open);
+}
+function renderBell() {
+  const b = $('#notif');
+  if (!b) return;
+  const n = loadNotes();
+  b.classList.toggle('has-new', n.unread);
+  b.title = n.unread ? _t('התראות · יש חדשות') : _t('התראות');
+}
+function drawNotes(d) {
+  const n = loadNotes();
+  $('.nlist', d).innerHTML = n.list.length
+    ? n.list.map((x) => `<div class="note${x.err ? ' err' : ''}"><span class="ndot"></span><div class="ntext">${esc(x.text)}${x.n > 1 ? ` <bdi class="ncount">×${x.n}</bdi>` : ''}</div><div class="nwhen">${esc(fmtAgo(x.at))}</div></div>`).join('')
+    : `<div class="hint" style="margin:8px 0">${_t('אין התראות')}</div>`;
+  const c = $('[data-nclear]', d);
+  if (c) c.disabled = !n.list.length;
+}
+function notesDialog() {
+  const old = $('.dialog[data-notes]');
+  if (old) { old.remove(); return; }
+  const d = document.createElement('div');
+  d.className = 'dialog';
+  d.dataset.notes = '';
+  d.innerHTML = `<div class="box wide notes-box"><div class="dhead"><h3 style="margin:0;flex:1">${_t('התראות')}</h3><button class="btn small ghost" data-nclear>${_t('נקה הכל')}</button><button class="btn icon-btn ghost" data-close>${I.close}</button></div><div class="nlist"></div></div>`;
+  d.addEventListener('click', (e) => {
+    if (e.target === d || e.target.closest('[data-close]')) { d.remove(); return; }
+    if (e.target.closest('[data-nclear]')) { loadNotes().list = []; saveNotes(); drawNotes(d); }
+  });
+  document.body.appendChild(d);
+  drawNotes(d);
+  loadNotes().unread = false;
+  saveNotes();
+  renderBell();
+}
+
 function toast(msg, err) {
+  if (MOBILE) { addNote(msg, err); return; }
   const t = document.createElement('div');
   t.className = 'toast' + (err ? ' err' : '');
   t.textContent = tx(msg);
@@ -481,7 +543,7 @@ function renderPrinterPill() {
   const perr = printers.map((x) => x.conn === 'error' && x.error).find(Boolean);
   el.title = tx(perr || '') || _t('חיבור למדפסת');
   el.className = 'btn ppill';
-  el.innerHTML = `<span class="pdot ${dot}"></span><span>${esc(text)}</span>`;
+  el.innerHTML = `${MOBILE ? `<span class="pico">${I.printer}</span>` : ''}<span class="pdot ${dot}"></span><span>${esc(text)}</span>`;
 }
 
 function fmtAgo(iso) {
@@ -1280,11 +1342,26 @@ function renderShell() {
   if (MOBILE) { hideEl($('#theme')); hideEl($('#rescan')); pullToRefresh(); } // theme is in the settings, refresh is a pull-down
   $('#addfiles').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
 
+  if (MOBILE) { // the printer screens are in the menu; the header has the notifications bell instead
+    hideEl($('#ppill'));
+    $('#ppill').insertAdjacentHTML('afterend', `<button class="btn icon-btn ghost" id="notif">${I.bell}<span class="ndot"></span></button>`);
+    $('#notif').onclick = notesDialog;
+    renderBell();
+  }
   $('#ppill').onclick = () => (native && native.sync.printer && S.sync && Object.keys(S.sync.printers || {}).length ? printerScreen() : printerDialog());
   $('#settings').onclick = () => printerDialog();
   // narrow screens (the phone, a small window): the sidebar is hidden; the logo opens it as a drawer
   const narrow = () => matchMedia('(max-width:760px)').matches;
-  $('header.top .logo').onclick = () => { if (narrow()) $('#app').classList.toggle('side-open'); };
+  if (MOBILE) $('#app').classList.add('mobile');
+  const logo = $('header.top .logo');
+  logo.onclick = () => {
+    if (!narrow()) return;
+    // the phone: the drawer opens under the header, so the logo stays there to close it again
+    if (MOBILE) $('#app').style.setProperty('--hdr', `${Math.round($('header.top').getBoundingClientRect().bottom)}px`);
+    $('#app').classList.toggle('side-open');
+  };
+  if (MOBILE) { logo.setAttribute('role', 'button'); logo.setAttribute('aria-label', _t('תפריט')); }
+  window.printlogBack = goBack; // the Android Back button asks this first (MainActivity)
   $('#side').addEventListener('click', (e) => { if (e.target.closest('button')) $('#app').classList.remove('side-open'); });
   $('#main').addEventListener('click', () => $('#app').classList.remove('side-open'));
   markSettingsUpdate();
@@ -2586,11 +2663,12 @@ function openModal(id) {
     <div class="stage" id="stage">
       <div class="overlay" id="ov"><div class="spin"></div></div>
       <div class="dims hidden" id="dims"></div>
-      <div class="nav"><button class="btn icon-btn" id="close" title="סגור (Esc)">${I.close}</button><button class="btn icon-btn" data-step="-1" title="הקודם">${I.prev}</button><button class="btn icon-btn" data-step="1" title="הבא">${I.next}</button></div>
+      <div class="nav"><button class="btn icon-btn" data-step="-1" title="הקודם">${I.prev}</button><button class="btn icon-btn" data-step="1" title="הבא">${I.next}</button></div>
       <div class="plates hidden" id="plates"></div>
       <div class="tools"><button class="btn small" id="wire" title="רשת">${I.wire}רשת</button><button class="btn small" id="reset" title="מרכז">${I.target}מרכז</button></div>
     </div>
     <div class="info" id="info"></div>
+    <button class="btn icon-btn mclose" id="close" title="סגור (Esc)">${I.close}</button>
   </div></div>`;
   $('#mw').addEventListener('mousedown', (e) => { if (e.target.id === 'mw') closeModal(); });
   $('#close').onclick = closeModal;
@@ -2622,6 +2700,31 @@ function closeModal() {
   S.open = null;
   $('#modal').innerHTML = '';
   renderAll();
+}
+// Android Back: undo the last thing that is open (a dialog, the 3D view, the menu, the search, a filter,
+// a selection), the same as its close button. Returns false when nothing is open, and then the app exits.
+function goBack() {
+  const ds = [...document.querySelectorAll('.dialog')];
+  const d = ds[ds.length - 1];
+  if (d) {
+    const b = d.querySelector('[data-close]') || d.querySelector('[data-no]');
+    if (b) b.click();
+    else d.dispatchEvent(new MouseEvent('click', { bubbles: true })); // a plain dialog closes on its backdrop
+    if (d.isConnected) d.remove();
+    return true;
+  }
+  if (S.open) { closeModal(); return true; }
+  const app = $('#app');
+  if (app && app.classList.contains('side-open')) { app.classList.remove('side-open'); return true; }
+  const q = $('#q');
+  if (q && (S.q || document.activeElement === q)) {
+    q.blur();
+    if (S.q) { S.q = ''; q.value = ''; renderGrid(); renderToolbar(); }
+    return true;
+  }
+  if (S.selected && S.selected.size) { S.selected.clear(); renderGrid(); renderBulk(); return true; }
+  if (S.tag || S.folder != null || S.src) { S.view = 'all'; S.tag = null; S.folder = null; S.src = null; renderAll(); return true; }
+  return false;
 }
 function stepModel(d) {
   if (!S.open || !S.visible) return;
@@ -2666,15 +2769,123 @@ async function loadView(path) {
       S.viewPlate = id || null;
       const om = lib.data.models[S.open];
       const ps = om ? plateStatus(om) : {};
-      pe.innerHTML = plates.map((p) => _t`<button class="btn small ${p.id === id ? 'on' : ''}" data-plate="${p.id}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''}${ps[p.id] === 'ok' ? ' ✓' : ps[p.id] === 'fail' ? ' ✗' : ''}</button>`).join('') + _t`<button class="btn small ${!id ? 'on' : ''}" data-plate="0">הכל</button>`;
-      pe.onclick = (e) => { const b = e.target.closest('[data-plate]'); if (b) showPlate(+b.dataset.plate); };
+      pe.classList.remove('asm');
+      pe.innerHTML = plates.map((p) => _t`<button class="btn small ${p.id === id ? 'on' : ''}" data-plate="${p.id}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''}${ps[p.id] === 'ok' ? ' ✓' : ps[p.id] === 'fail' ? ' ✗' : ''}</button>`).join('') + _t`<button class="btn small ${!id ? 'on' : ''}" data-plate="0">הכל</button>`
+        + _t`<button class="btn small" id="asm-on" aria-pressed="false" title="איך החלקים מהפלטות מתחברים">הרכבה</button>`;
+      pe.onclick = (e) => {
+        const b = e.target.closest('[data-plate]');
+        if (b) showPlate(+b.dataset.plate);
+        else if (e.target.closest('#asm-on')) { A().on = true; lib.save(); showAsm(reduceMotion ? 1 : 0, !reduceMotion); }
+      };
+      pe.oninput = pe.onchange = null;
       return dims;
     };
+
+    /* ---- assembly: the base plate, and the plates whose parts go into it, animated into place ---- */
+    const cutters = parsed.meta.cutters || [];
+    const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const partsOf = (pid) => parsed.parts.filter((p) => p.plate === pid);
+    const fitsInto = (base) => {
+      const slots = findSlots(cutters, base);
+      if (!slots.length) return [];
+      return plates.filter((q) => q.id !== base && slots.some((sl) => { const qp = partsOf(q.id); return fitEdge(qp, boxOf(qp), sl); })).map((q) => q.id).slice(0, slots.length);
+    };
+    // first time: the plate with slots that other plates fit, with those plates
+    const suggest = () => {
+      let best = null;
+      for (const p of plates) { const f = fitsInto(p.id); if (f.length && (!best || f.length > best.plates.length)) best = { base: p.id, plates: f }; }
+      return best || { base: plates.length ? plates[0].id : 0, plates: [] };
+    };
+    let asmLocal = null;
+    const A = () => {
+      const r = lib.data.files[path];
+      let a = r ? r.assembly : asmLocal;
+      if (!a || !plates.some((p) => p.id === a.base)) {
+        a = { on: !!(a && a.on), swap: 0, flip: false, z: 0, rot: 0, ...suggest() };
+        if (r) r.assembly = a; else asmLocal = a;
+      }
+      return a;
+    };
+    const plateName = (pid) => { const p = plates.find((x) => x.id === pid); return _t`פלטה ${pid}` + (p && p.name ? ` · ${p.name}` : ''); };
+    const showAsm = (t = 1, play = false, bar = true) => {
+      const a = A();
+      const ids = a.plates.filter((pid) => pid !== a.base && plates.some((p) => p.id === pid));
+      const plan = planAssembly({ plate: a.base, parts: partsOf(a.base), cutters }, ids.map((pid) => ({ id: pid, parts: partsOf(pid) })), a);
+      const rectOf = (pid, box) => (layout.ok ? layout.beds.get(pid) : { x: box.min[0] - 10, y: box.min[1] - 10, w: box.max[0] - box.min[0] + 20, d: box.max[1] - box.min[1] + 20 });
+      const baseRect = rectOf(a.base, plan.baseBox);
+      const rects = plan.items.map((it) => rectOf(it.id, it.box));
+      const shifts = startShifts(baseRect, rects);
+      const dims = viewer.showAssembly({ parts: partsOf(a.base), bed: layout.ok ? baseRect : null },
+        plan.items.map((it, k) => ({ ...it, parts: partsOf(it.id), bed: layout.ok ? rects[k] : null, shift: shifts[k] })), t);
+      S.viewPlate = a.base;
+      const slotted = plan.items.filter((it) => it.slot >= 0), stacked = plan.items.filter((it) => it.slot < 0);
+      const status = plan.items.length
+        ? plan.items.map((it) => (it.slot >= 0 ? _t`פלטה ${it.id} בחריץ ${it.slot + 1}` : _t`פלטה ${it.id} מעל הבסיס`)).join(' · ')
+        : _t('בחרו את הפלטות שנכנסות לבסיס');
+      $('#dims').classList.remove('hidden');
+      $("#dims").innerHTML = `<span class="ltr">${dims.x.toFixed(1)} × ${dims.y.toFixed(1)} × ${dims.z.toFixed(1)} mm</span> · <span role="status">${esc(status)}</span>`;
+      if (!bar) return dims; // a slider is being dragged: keep the controls as they are
+      const pe = $('#plates');
+      pe.classList.remove('hidden');
+      pe.classList.add('asm');
+      const tv = Math.round(t * 1000);
+      pe.innerHTML = `<div class="prow asm-ctl">`
+        + (plan.items.length ? _t`<button class="btn small primary" id="asm-play">${I.play}<span>הרכב</span></button><input type="range" id="asm-t" min="0" max="1000" value="${tv}" aria-label="שלב ההרכבה">` : '')
+        + (slotted.length && plan.slots.length > 1 ? _t`<button class="btn small" id="asm-swap" title="כל חלק עובר לחריץ הבא">החלף שיוך</button>` : '')
+        + (slotted.length ? _t`<button class="btn small" id="asm-flip" title="הפנים של החלק פונות לצד השני">הפוך צד</button>` : '')
+        + (stacked.length ? _t`<button class="btn small" id="asm-rot">סובב 90°</button><label class="asm-z">גובה<input type="range" id="asm-z" min="-50" max="150" step="1" value="${a.z}" aria-label="גובה החלקים מעל הבסיס (מ״מ)"></label>` : '')
+        + `</div><div class="prow asm-pick">`
+        + _t`<button class="btn small on" id="asm-on" aria-pressed="true" title="חזרה לתצוגת הפלטות">הרכבה</button>`
+        + _t`<label class="asm-base">בסיס<select id="asm-base" aria-label="פלטת הבסיס">${plates.map((p) => `<option value="${p.id}"${p.id === a.base ? ' selected' : ''}>${esc(plateName(p.id))}</option>`).join('')}</select></label>`
+        + plates.filter((p) => p.id !== a.base).map((p) => { const on = ids.includes(p.id); return `<button class="btn small ${on ? 'on' : ''}" data-asm="${p.id}" aria-pressed="${on}" title="${esc(p.name || '')}">${esc(plateName(p.id))}</button>`; }).join('')
+        + `</div>`;
+      const setPlay = (st) => { const b = $('#asm-play span'); if (b) b.textContent = st === 'run' ? _t('עצור') : st === 'end' ? _t('מההתחלה') : _t('הרכב'); };
+      const tick = (tt, finished) => { const r = $('#asm-t'); if (r) r.value = Math.round(tt * 1000); if (finished) setPlay('end'); };
+      const redo = () => { lib.save(); showAsm(1); };
+      if (t >= 1 && plan.items.length) setPlay('end');
+      if (play && plan.items.length) { viewer.playAssembly(tick); setPlay('run'); }
+      pe.onclick = (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); showPlate(a.base); }
+        else if (b.id === 'asm-play') {
+          if (viewer.asmPlay) { viewer.stopAssembly(); setPlay('stop'); }
+          else if (reduceMotion) { const nt = viewer.asmT >= 1 ? 0 : 1; viewer.setAssemblyT(nt); tick(nt, nt >= 1); if (nt < 1) setPlay('stop'); }
+          else { viewer.playAssembly(tick); setPlay('run'); }
+        } else if (b.id === 'asm-swap') { a.swap = (a.swap + 1) % Math.max(1, plan.slots.length); redo(); }
+        else if (b.id === 'asm-flip') { a.flip = !a.flip; redo(); }
+        else if (b.id === 'asm-rot') { a.rot = (a.rot + 1) % 4; redo(); }
+        else if (b.dataset.asm) {
+          const pid = +b.dataset.asm;
+          a.plates = a.plates.includes(pid) ? a.plates.filter((x) => x !== pid) : [...a.plates, pid];
+          redo();
+        }
+      };
+      pe.oninput = (e) => {
+        if (e.target.id === 'asm-t') { viewer.stopAssembly(); const nt = +e.target.value / 1000; viewer.setAssemblyT(nt); setPlay(nt >= 1 ? 'end' : 'stop'); }
+        else if (e.target.id === 'asm-z') { a.z = +e.target.value; showAsm(1, false, false); }
+      };
+      pe.onchange = (e) => {
+        if (e.target.id === 'asm-z') lib.save();
+        else if (e.target.id === 'asm-base') {
+          a.base = +e.target.value;
+          a.plates = a.plates.filter((x) => x !== a.base);
+          if (!a.plates.length) a.plates = fitsInto(a.base);
+          a.swap = 0;
+          redo();
+        }
+      };
+      return dims;
+    };
+
     const want = S.openPlate && plates.some((p) => p.id === S.openPlate) ? S.openPlate : plates.length > 1 ? plates[0].id : 0;
+    // a file saved in assembly mode reopens assembled, also from a print of one of the assembled plates
+    const saved = lib.data.files[path]?.assembly;
+    const asmOpen = plates.length > 1 && !!saved?.on && (!S.openPlate || S.openPlate === saved.base || (saved.plates || []).includes(S.openPlate));
     S.openPlate = 0;
-    const dims = showPlate(want);
+    const dims = asmOpen ? showAsm(1) : showPlate(want);
     ov.classList.add('hidden');
-    rec.dims = dims;
+    if (!asmOpen) rec.dims = dims;
     rec.triangles = parsed.meta.triangles || parsed.parts.reduce((a, p) => a + p.positions.length / 9, 0);
     lib.save();
     if (S.tab === 'details') renderInfo();

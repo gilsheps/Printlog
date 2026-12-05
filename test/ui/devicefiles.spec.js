@@ -4,7 +4,7 @@
 //  - Device files: the browser build's native.deviceFiles.pick() opens a hidden <input type=file
 //    id="devicefiles-input">; "Open with" / Share is simulated with shelfNative.deviceFiles._testOpen().
 'use strict';
-const { test: base, expect, goView, openDrawer, runSweep, shot, rect, viewport, inside, unnamedButtons } = require('./support/fixtures');
+const { test: base, expect, goView, openDrawer, runSweep, shot, rect, viewport, inside, unnamedButtons, expectMessage, isMobile } = require('./support/fixtures');
 
 const DESIGN = { Benchy: 424242, 'Phone stand': 515151 };
 const MW = (id) => `https://makerworld.com/en/models/${id}`;
@@ -41,7 +41,6 @@ function tetraSTL() {
   return b;
 }
 
-const toastWith = (page, text) => page.locator('#toasts .toast', { hasText: text });
 
 async function expectNoLayoutProblems(page, root, what) {
   expect(await runSweep(page, root ? { root } : {}), `layout problems: ${what}`).toEqual([]);
@@ -147,21 +146,21 @@ test.describe('files from the device', () => {
       { name: 'ui_tetra.stl', mimeType: 'model/stl', buffer: tetraSTL() },
       { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a model') },
     ]);
-    await expect(toastWith(app, T[lang].skipped1)).toBeVisible({ timeout: 10000 });
-    await expect(toastWith(app, T[lang].added1)).toBeVisible({ timeout: 10000 });
+    await expectMessage(app, T[lang].skipped1);
+    await expectMessage(app, T[lang].added1);
     // one file added: straight to its 3D view
     await expect(app.locator('.stage')).toBeVisible();
     const dims = app.locator('#dims');
     await expect(dims).toBeVisible({ timeout: 15000 });
     await expect(dims).toContainText('20.0');
     await shot(app, testInfo, 'devfiles-picked-3d');
-    // toasts expire: measure all of them in one go
+    // toasts (non-phone) expire: measure all of them in one go
     const v = await viewport(app);
     const trs = await app.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: e.textContent }; }));
     for (const r of trs) expect(inside(r, v), `toast outside the screen ${JSON.stringify(r)}`).toBe(true);
     await expectNoLayoutProblems(app, '#modal', 'model view of a picked file');
     // listed in the files view, under "On this device"
-    await app.locator('.stage #close').click();
+    await app.locator('#close').click();
     await expect(app.locator('.modal-wrap')).toHaveCount(0);
     await expect(app.locator('#grid .card', { hasText: /tetra/i })).toBeVisible();
     await expect(app.locator('#grid .card', { hasText: /notes/i })).toHaveCount(0);
@@ -178,12 +177,17 @@ test.describe('files from the device', () => {
     await expectNoLayoutProblems(app, null, 'files view with a device file');
   });
 
-  test('cancelling the picker adds nothing and shows no toast', async ({ app }) => {
+  test('cancelling the picker adds nothing and shows no toast / no notification', async ({ app }) => {
+    const notes = () => app.evaluate(() => (JSON.parse(localStorage.getItem('shelf-notes') || 'null') || { list: [] }).list.map((x) => x.text));
     await openDrawer(app);
     const [chooser] = await Promise.all([app.waitForEvent('filechooser'), app.locator('aside.side [data-devfiles]').click()]);
+    const before = await notes(); // the start-up sync leaves its own messages: only new ones count
     await chooser.setFiles([]);
     await app.waitForTimeout(500); // nothing should happen: give it the chance to
     await expect(app.locator('#toasts .toast')).toHaveCount(0);
+    if (await isMobile(app)) {
+      expect(await notes(), 'notifications after a cancelled pick').toEqual(before);
+    }
     await expect(app.locator('.modal-wrap')).toHaveCount(0);
   });
 
@@ -191,7 +195,7 @@ test.describe('files from the device', () => {
     await goView(app, 'history'); // anywhere but the files view: the app switches to it
     const r = await app.evaluate((bytes) => window.shelfNative.deviceFiles._testOpen([{ name: 'shared_tetra.stl', bytes }]), [...tetraSTL()]);
     expect(r.files.map((f) => f.name)).toEqual(['shared_tetra.stl']);
-    await expect(toastWith(app, T[lang].added1)).toBeVisible({ timeout: 10000 });
+    await expectMessage(app, T[lang].added1);
     await expect(app.locator('.stage')).toBeVisible();
     await expect(app.locator('#dims')).toBeVisible({ timeout: 15000 });
     await expect(app.locator('#dims')).toContainText('20.0');
@@ -200,13 +204,18 @@ test.describe('files from the device', () => {
     await expectNoLayoutProblems(app, '#modal', 'model view of a shared file');
   });
 
-  test('open with / share: a .txt alone gives the "only STL or 3MF" toast', async ({ app, lang }, testInfo) => {
+  test('open with / share: a .txt alone gives the "only STL or 3MF" message (phone: an error notification)', async ({ app, lang }, testInfo) => {
     const r = await app.evaluate(() => window.shelfNative.deviceFiles._testOpen([{ name: 'readme.txt', bytes: [104, 105] }]));
     expect(r.skipped).toEqual(['readme.txt']);
-    const t = toastWith(app, T[lang].onlyOpen);
-    await expect(t).toBeVisible({ timeout: 10000 });
+    await expectMessage(app, T[lang].onlyOpen);
     await shot(app, testInfo, 'devfiles-open-txt');
-    expect(inside(await rect(t), await viewport(app)), 'toast inside the screen').toBe(true);
+    if (await isMobile(app)) {
+      const n = JSON.parse(await app.evaluate(() => localStorage.getItem('shelf-notes')));
+      expect(n.list[0]).toMatchObject({ text: T[lang].onlyOpen, err: true });
+    } else {
+      const t = app.locator('#toasts .toast', { hasText: T[lang].onlyOpen });
+      expect(inside(await rect(t), await viewport(app)), 'toast inside the screen').toBe(true);
+    }
     await expect(app.locator('.modal-wrap')).toHaveCount(0);
   });
 });

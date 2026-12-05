@@ -1,6 +1,6 @@
 // Checks 3 and 6: the settings dialog and the printer screen fit the screen and keep their controls usable.
 'use strict';
-const { test, expect, rect, viewport, inside, runSweep, shot, unnamedButtons } = require('./support/fixtures');
+const { test, expect, rect, viewport, inside, runSweep, shot, unnamedButtons, openPrinterScreen } = require('./support/fixtures');
 
 async function openSettings(page) {
   await page.locator('#settings').click();
@@ -110,13 +110,13 @@ test.describe('printer screen', () => {
     expect(await runSweep(page, { root: '.dialog', scrollX: ['.pr-tabs'] }), 'layout problems in the printer screen (second printer)').toEqual([]);
   }
 
-  test('from the printer pill: fits the screen, tabs inside', async ({ app }, testInfo) => {
-    await app.locator('#ppill').click();
+  test('from the printer pill (phone: the drawer): fits the screen, tabs inside', async ({ app }, testInfo) => {
+    await openPrinterScreen(app);
     await check(app, testInfo, 'printer-screen');
   });
 
   test('a11y: buttons in the printer screen have accessible names', async ({ app }) => {
-    await app.locator('#ppill').click();
+    await openPrinterScreen(app);
     await expect(app.locator('.box.printer-screen .pr-tabs [data-ptab]')).toHaveCount(2);
     expect(await unnamedButtons(app, '.box.printer-screen')).toEqual([]);
   });
