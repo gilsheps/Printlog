@@ -376,7 +376,7 @@ class Engine {
     }
     if (viaCloud.length && cloudOk) {
       const ws = Object.fromEntries(viaCloud.map((p) => [p.serial, this.watchers[p.serial] || new LiveWatcher(out, p.serial, p.name || p.serial, 'cloud', onPrint)]));
-      for (const [s, x] of Object.entries(ws)) if (!this.watchers[s]) { this.watchers[s] = x; x.onAlert = onAlert; }
+      for (const [s, x] of Object.entries(ws)) if (!this.watchers[s]) { this.watchers[s] = x; x.onAlert = onAlert; x.onIp = (ip) => this.learnIp(s, ip); }
       this.log(`live: ${viaCloud.map((p) => p.name).join(', ')} via Bambu Cloud`);
       for (const p of viaCloud) if (!this.watchers[p.serial].lanUp) out.setPrinter(p.serial, { name: p.name, conn: 'connecting' }, false);
       this.clients.push(startMqtt({ host: cfg.cloud.region === 'china' ? 'cn.mqtt.bambulab.com' : 'us.mqtt.bambulab.com', user: cfg.cloud.user, password: cfg.cloud.token, serials: Object.keys(ws), watchers: ws, insecure: false, label: 'Bambu Cloud', out, log: this.log, accept: (s) => !ws[s].lanUp }));
@@ -400,10 +400,9 @@ class Engine {
       // linked videos get their copy in <library>/Timelapses/<model>/ (local files only, no printer needed)
       if (copyTimelapses(this.out, cfg.library, this.log)) this.out.write();
       for (const p of cfg.printers || []) {
-        const w = this.watchers[p.serial];
-        if (!p.ip || !p.access_code || !w || !w.lanUp || !this.out) continue;
-        if (this.storageBlocked(p.serial)) continue;
-        n += await this.withPrinterFtp(p.serial, () => syncTimelapse({ printer: p, library: cfg.library, out: this.out, del: !!o.timelapseDelete, log: this.log }));
+        const sp = this.out && this.storagePrinter(p);
+        if (!sp) continue;
+        n += await this.withPrinterFtp(p.serial, () => syncTimelapse({ printer: sp, library: cfg.library, out: this.out, del: !!o.timelapseDelete, log: this.log }));
       }
     } finally { this.tlBusy = false; }
     return n;
@@ -418,8 +417,7 @@ class Engine {
     if (!key) return r;
     const cfg = this.getConfig();
     const p = (cfg.printers || []).find((x) => x.serial === serial);
-    const w = this.watchers[serial];
-    const reachable = !!(p && p.ip && p.access_code && w && w.lanUp && !this.storageBlocked(serial));
+    const reachable = !!(p && this.storagePrinter(p));
     if (reachable) this.syncTimelapses().catch(() => 0);
     return { ok: true, pending: !reachable };
   }
@@ -534,8 +532,39 @@ class Engine {
     return pr;
   }
   // the printer of a print, when it can be reached on the LAN (IP + access code)
+  // the printer's address on the home network: the one set in Settings, or the one it reported through Bambu Cloud
+  static printerIp(p) { return (p && (p.ip || p.lanIp)) || ''; }
   static lanPrinter(cfg, e) {
-    return (cfg.printers || []).find((p) => p.serial === e.serial && p.ip && p.access_code) || null;
+    const p = (cfg.printers || []).find((x) => x.serial === e.serial && Engine.printerIp(x) && x.access_code);
+    return p ? { ...p, ip: Engine.printerIp(p) } : null;
+  }
+  // signed in with Bambu Cloud only: the printer tells its home-network address in its reports. Kept (as lanIp,
+  // never in place of an IP from Settings) so its storage (print files) and timelapses can be read, as on LAN.
+  learnIp(serial, ip) {
+    const cfg = this.getConfig();
+    const p = (cfg.printers || []).find((x) => x.serial === serial);
+    if (!p || p.ip || p.lanIp === ip) return;
+    p.lanIp = ip;
+    if (this.saveConfig) this.saveConfig(cfg);
+    if (this.storageDown) this.storageDown.delete(serial);
+    this.log(`printer: ${p.name || serial} reported its home-network address through Bambu Cloud (print files and timelapses from its storage)`);
+    // prints given up on because the printer couldn't be asked get another chance
+    let n = 0;
+    for (const e of (this.out && this.out.data.prints) || []) if (e.serial === serial && e.modelGone && !e.storageMiss) { delete e.modelGone; n++; }
+    if (n) this.out.write(true);
+    if (this.out) this.loopTimelapse(5000);
+  }
+  // where to read the printer's storage now: over a live LAN link, or (cloud only) at the address it reported
+  // while it is online. Never a stale address: an unreachable one waits 10 minutes before it is tried again.
+  storagePrinter(p) {
+    const w = this.watchers[p.serial];
+    if (!p.access_code || !w || this.storageBlocked(p.serial)) return null;
+    if (p.ip && w.lanUp) return p;
+    if (!w.lanUp && p.lanIp && Date.now() - (w.fullAt || 0) < 15 * 60000) {
+      const down = this.storageDown && this.storageDown.get(p.serial);
+      return down && Date.now() - down < 10 * 60000 ? null : { ...p, ip: p.lanIp };
+    }
+    return null;
   }
   // a printer whose firmware serves blanked files: checked again after a week (a firmware update may change it)
   storageBlocked(serial) {
@@ -674,7 +703,7 @@ class Engine {
   // background queue: one model at a time, outside the window, with progress events for the cards
   prefetch(keys) {
     const cfg = this.getConfig();
-    const lan = (cfg.printers || []).some((p) => p.ip && p.access_code);
+    const lan = (cfg.printers || []).some((p) => Engine.printerIp(p) && p.access_code);
     if (!((cfg.cloud && cfg.cloud.token) || lan) || !this.out || cfg.options?.autoModels === false) return 0;
     for (const k of keys) if (!this.queue.includes(k)) this.queue.push(k);
     this.runQueue();
@@ -740,7 +769,8 @@ class Engine {
       }
       const j = await cloud.loginPassword(email, password);
       if (j.accessToken) return this.finishLogin(cloud, email, j.accessToken);
-      if (j.loginType === 'verifyCode') { await cloud.sendEmailCode(email); this.pendingLogin = { cloud, email }; return { need: 'code' }; }
+      // Bambu already e-mailed the code with this answer: asking for another one sent a second e-mail
+      if (j.loginType === 'verifyCode') { this.pendingLogin = { cloud, email }; return { need: 'code' }; }
       if (j.loginType === 'tfa') { this.pendingLogin = { cloud, email, tfaKey: j.tfaKey }; return { need: 'tfa' }; }
       return { error: _t('תגובה לא מוכרת מהענן') };
     } catch (e) { return { error: e.message }; }

@@ -39,6 +39,20 @@ function printErrorText(err) {
   return _t('שגיאה ') + (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
 }
 
+// the printer's own address on the home network, from the "net" part of its report (sent through Bambu Cloud
+// too): info[].ip is an IPv4 number with the first byte lowest. Only private addresses (the home network).
+function reportedIp(full) {
+  const info = full && full.net && Array.isArray(full.net.info) ? full.net.info : [];
+  for (const x of info) {
+    const n = +(x && x.ip) >>> 0;
+    if (!n) continue;
+    const b = [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24];
+    const priv = b[0] === 10 || (b[0] === 172 && b[1] >= 16 && b[1] <= 31) || (b[0] === 192 && b[1] === 168);
+    if (priv && b[3] && b[3] !== 255) return b.join('.');
+  }
+  return '';
+}
+
 class LiveWatcher {
   constructor(out, serial, name, source, onPrint) { Object.assign(this, { out, serial, name, source, onPrint }); this.state = {}; this.active = null; this.prev = null; }
   // notifications during a print: paused / HMS error, first layer done, 10 minutes left, AMS low / humid
@@ -94,6 +108,7 @@ class LiveWatcher {
     if (!p || typeof p !== 'object') return;
     this.full = mergeDeep(this.full || {}, p);
     this.fullAt = Date.now();
+    if (p.net && this.onIp) { const ip = reportedIp(this.full); if (ip && ip !== this.netIp) { this.netIp = ip; this.onIp(ip); } }
     try { this.checkAlerts(); } catch (e) { console.error('alerts', e); }
     for (const [k, v] of Object.entries(p)) if (v === null || typeof v !== 'object') this.state[k] = v;
     const st = String(this.state.gcode_state || '').toUpperCase();
@@ -124,4 +139,4 @@ class LiveWatcher {
   }
 }
 
-module.exports = { RUNNING, mergeDeep, hmsCode, HMS_MODULE, hmsText, hmsUrl, printErrorText, LiveWatcher };
+module.exports = { RUNNING, mergeDeep, reportedIp, hmsCode, HMS_MODULE, hmsText, hmsUrl, printErrorText, LiveWatcher };
