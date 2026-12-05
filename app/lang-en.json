@@ -706,5 +706,8 @@
  "<label class=\"asm-base\">בסיס<select id=\"asm-base\" aria-label=\"פלטת הבסיס\">{}</select></label>": "<label class=\"asm-base\">Base<select id=\"asm-base\" aria-label=\"Base plate\">{}</select></label>",
  "עצור": "Stop",
  "מההתחלה": "Replay",
- "הרכב": "Assemble"
+ "הרכב": "Assemble",
+ "מחכה לאתר של Bambu…": "Waiting for the Bambu website…",
+ "כניסה דרך האתר של Bambu": "Sign in through the Bambu website",
+ "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead."
 }

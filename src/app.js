@@ -36,6 +36,7 @@ const brk = (s) => esc(s).replace(/([_.-])(?=\S)/g, '$1<wbr>');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const I = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
   cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H7a5 5 0 1 1 1.1-9.9A6 6 0 0 1 19.6 11 4 4 0 0 1 17.5 19z"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
   // card badges: downloaded from Bambu Cloud / in Google Drive / can be uploaded to Drive
@@ -349,6 +350,8 @@ function welcomeApp(root) {
     </div>
   </section>`;
     if (MOBILE) { hideEl($('#pick')); hideEl($('.w2-or')); }
+    // accounts made with Google / Apple / Facebook: the Bambu sign-in page itself, no code by e-mail (added here, not in the _t template)
+    if (native.sync.loginWeb && $('[data-wlogin]')) $('[data-wlogin]').insertAdjacentHTML('afterend', `<button class="btn w2-alt w2-web" data-wweb>${I.globe}<span>${_t('כניסה דרך האתר של Bambu')} <bdi>(Google, Apple, Facebook)</bdi></span></button>`);
     if (email && $('#wemail')) $('#wemail').value = email;
     const f = $('#wcode') || $('#wemail');
     if (f) f.focus();
@@ -377,6 +380,16 @@ function welcomeApp(root) {
     if (t.closest('[data-wback]')) { step = 'login'; draw(); return; }
     const dm = t.closest('[data-wdemo]');
     if (dm) { err(''); busy(dm, true); const r = await native.sync.demo(); if ($('#welcome')) busy(dm, false); return handle(r); }
+    const wb = t.closest('[data-wweb]');
+    if (wb) {
+      err('');
+      const label = wb.innerHTML;
+      busy(wb, true, _t('מחכה לאתר של Bambu…'));
+      const r = await native.sync.loginWeb({ region: $('#wregion').value });
+      if ($('#welcome')) busy(wb, false, label);
+      if (r && r.cancelled) return;
+      return handle(r);
+    }
     const b = t.closest('[data-wlogin],[data-wcode],[data-wverify]');
     if (!b) return;
     err('');
@@ -854,6 +867,8 @@ async function nativeSettings() {
     ${native.wipe ? _t`<div class="hint" style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">רוצה להסיר את PrintLog לגמרי? <button class="btn small ghost danger" data-wipe>מחק את כל הנתונים של PrintLog</button></div>` : ''}
   </div>`;
     trimForPhone(box);
+    const lc = $('[data-logincode]', box);
+    if (native.sync.loginWeb && lc) lc.parentElement.insertAdjacentHTML('afterend', `<div class="full">${`<button class="btn small" data-loginweb>${I.globe}<span>${_t('כניסה דרך האתר של Bambu')} <bdi>(Google, Apple, Facebook)</bdi></span></button>`}</div>`);
     if (native.sync.modelsSize) native.sync.modelsSize().then((b) => { const e = $('[data-msize]', box); if (e && b) e.textContent = _t`(${fmtBytes(b)} שמורים)`; }).catch(() => {});
   };
   const collect = () => {
@@ -885,6 +900,19 @@ async function nativeSettings() {
     const m = t.closest('[data-mode]');
     if (m) { collect(); st.mode = m.dataset.mode; draw(); return; }
     if (t.closest('[data-goinbox]')) { e.preventDefault(); box.remove(); S.view = 'inbox'; S.tag = null; S.folder = null; renderAll(); return; }
+    const lw = t.closest('[data-loginweb]');
+    if (lw) {
+      collect();
+      lw.disabled = true; lw.textContent = _t('מחכה לאתר של Bambu…');
+      const r = await native.sync.loginWeb({ region: $('#lregion', box).value });
+      const typed = { email: $('#lemail', box).value, region: $('#lregion', box).value };
+      login = r.ok || r.cancelled ? { step: 'form', msg: '' } : { step: 'form', msg: r.error || _t('ההתחברות נכשלה') };
+      if (r.ok) { await save(true); st = await native.sync.getState(); printers = st.printers.map((p) => ({ ...p })); toast(_t('מחובר ל-Bambu. מייבא את היסטוריית ההדפסות…')); mwReset(); }
+      draw();
+      // cancelled or failed: what was typed stays (draw() rebuilds the form from the saved settings)
+      if (!r.ok && $('#lemail', box)) { $('#lemail', box).value = typed.email; $('#lregion', box).value = typed.region; }
+      return;
+    }
     if (t.closest('[data-login]') || t.closest('[data-logincode]')) {
       collect();
       const codeOnly = !!t.closest('[data-logincode]');

@@ -333,7 +333,10 @@ async function runLan(cred) {
     });
     await check('settings: "both" mode shows LAN fields and the Bambu sign-in', async () => {
       await win.click('.settings [data-mode="both"]');
-      await mustBeVisible(win, ['.settings [data-mode="both"].on', '.settings [data-pf="ip"]', '.settings #lemail', '.settings #oautomodels']);
+      await mustBeVisible(win, ['.settings [data-mode="both"].on', '.settings [data-pf="ip"]', '.settings #lemail', '.settings #oautomodels', '.settings [data-logincode]']);
+      // "Sign in through the Bambu website" is Android only (native.sync.loginWeb): not on the desktop yet
+      assert(!(await win.evaluate(() => !!window.shelfNative.sync.loginWeb)), 'native.sync.loginWeb exists on the desktop');
+      assert((await win.locator('.settings [data-loginweb]').count()) === 0, 'website sign-in button shown on the desktop');
       await win.click('.settings [data-mode="lan"]');
       await mustBeVisible(win, ['.settings [data-mode="lan"].on']);
     });
