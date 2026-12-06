@@ -1,4 +1,4 @@
-import { _t, tx, loc, getLang } from './i18n.js';
+import { _t, tx, loc, getLang, heOf } from './i18n.js';
 import { Library, kvGet, kvSet, uid, baseName, dirName, stripExt, prettyName } from './store.js';
 import { parseModel, read3MFMeta, fileKind } from './parse.js';
 import { printerScreenHTML } from './printer.js';
@@ -129,10 +129,10 @@ function loadNotes() {
 function saveNotes() { try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { } }
 function addNote(msg, err) {
   const n = loadNotes();
-  const text = tx(msg);
+  const text = heOf(msg); // kept in Hebrew (the source), shown in the language of the moment
   const at = new Date().toISOString();
   // the same message again (anywhere in the list): one row, moved to the top, with ×N
-  const i = n.list.findIndex((x) => x.text === text);
+  const i = n.list.findIndex((x) => heOf(x.text) === text);
   const prev = i >= 0 ? n.list.splice(i, 1)[0] : null;
   n.list.unshift({ text, err: !!err || !!(prev && prev.err), at, ...(prev ? { n: (prev.n || 1) + 1 } : {}) });
   n.list.length = Math.min(n.list.length, 50);
@@ -152,7 +152,7 @@ function renderBell() {
 function drawNotes(d) {
   const n = loadNotes();
   $('.nlist', d).innerHTML = n.list.length
-    ? n.list.map((x) => `<div class="note${x.err ? ' err' : ''}"><span class="ndot"></span><div class="ntext">${esc(x.text)}${x.n > 1 ? ` <bdi class="ncount">×${x.n}</bdi>` : ''}</div><div class="nwhen">${esc(fmtAgo(x.at))}</div></div>`).join('')
+    ? n.list.map((x) => `<div class="note${x.err ? ' err' : ''}"><span class="ndot"></span><div class="ntext">${esc(tx(heOf(x.text)))}${x.n > 1 ? ` <bdi class="ncount">×${x.n}</bdi>` : ''}</div><div class="nwhen">${esc(fmtAgo(x.at))}</div></div>`).join('')
     : `<div class="hint" style="margin:8px 0">${_t('אין התראות')}</div>`;
   const c = $('[data-nclear]', d);
   if (c) c.disabled = !n.list.length;
@@ -310,6 +310,7 @@ async function boot() {
 /* first run in the desktop app: signing in to Bambu is the main path, right on this screen;
    a folder of models (or no account at all) is the quieter second choice */
 function welcomeApp(root) {
+  window.printlogBack = goBack; // Android Back on the start screen too (the code step goes back to e-mail + password)
   const art = `<div class="w2-art" aria-hidden="true">
       <div class="w2-glow"></div>
       <div class="w2-printer">
@@ -349,7 +350,11 @@ function welcomeApp(root) {
       <div class="w2-foot">${[['he', 'עברית'], ['en', 'English']].map(([k, l]) => `<button class="w2-lang ${getLang() === k ? 'on' : ''}" data-wlang="${k}">${l}</button>`).join('')}</div>
     </div>
   </section>`;
-    if (MOBILE) { hideEl($('#pick')); hideEl($('.w2-or')); }
+    const canFile = !MOBILE || !!native.deviceFiles;
+    if (MOBILE) hideEl($('#pick'));
+    if (MOBILE && !canFile) hideEl($('.w2-or'));
+    // no account, no printer: open a 3D file and look at it (added here, not in the _t template)
+    if (canFile) $('.w2-or').insertAdjacentHTML('afterend', `<button class="btn w2-alt" data-wfile>${I.cube}${_t('פתח קובץ תלת-ממד (STL / 3MF)')}</button>`);
     // accounts made with Google / Apple / Facebook: the Bambu sign-in page itself, no code by e-mail (added here, not in the _t template)
     if (native.sync.loginWeb && $('[data-wlogin]')) $('[data-wlogin]').insertAdjacentHTML('afterend', `<button class="btn w2-alt w2-web" data-wweb>${I.globe}<span>${_t('כניסה דרך האתר של Bambu')} <bdi>(Google, Apple, Facebook)</bdi></span></button>`);
     if (email && $('#wemail')) $('#wemail').value = email;
@@ -359,7 +364,31 @@ function welcomeApp(root) {
   const err = (m) => { const e = $('#werr'); if (e) e.textContent = m ? tx(m) : ''; };
   const busy = (b, on, label) => { if (!b) return; b.disabled = on; if (label) b.innerHTML = label; };
   // signed in: show everything from the cloud, no folder needed (a folder can be chosen later in Settings)
-  const leave = () => { root.onclick = null; root.onkeydown = null; };
+  const leave = () => { root.onclick = root.onkeydown = root.ondragover = root.ondrop = null; };
+  const openFiles = async (b) => {
+    err('');
+    if (!MOBILE) {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.multiple = true; inp.accept = '.stl,.3mf';
+      inp.onchange = () => desktopFiles([...inp.files]);
+      inp.click();
+      return;
+    }
+    let r;
+    busy(b, true);
+    try { r = await native.deviceFiles.pick(); } catch (e) { busy(b, false); err(_t('ההוספה נכשלה: ') + ((e && e.message) || e)); return; }
+    busy(b, false);
+    const n = (k) => ((r && r[k]) || []).length;
+    if (!n('files')) { if (n('skipped')) err(_t('אפשר לפתוח רק קבצי STL או 3MF')); else if (n('failed')) err(_t('לא הצלחנו לקרוא את הקובץ')); return; } // cancelled: stay here
+    try { await startFilesOnly(); } catch (e) { err((e && e.message) || String(e)); return; }
+    await libReadyP;
+    await addDeviceFiles(r, true);
+  };
+  const desktopFiles = (files) => {
+    files = files.filter((f) => fileKind(f.name));
+    if (!files.length) { err(_t('אפשר לפתוח רק קבצי STL או 3MF')); return; }
+    openPickedFiles(files).catch((e) => toast((e && e.message) || String(e), true));
+  };
   const done = async (demo) => {
     leave();
     const info = await native.useCloud();
@@ -378,6 +407,8 @@ function welcomeApp(root) {
     const lg = t.closest('[data-wlang]');
     if (lg) { if (lg.dataset.wlang !== getLang()) { await native.sync.setConfig({ options: { lang: lg.dataset.wlang } }); location.reload(); } return; }
     if (t.closest('[data-wback]')) { step = 'login'; draw(); return; }
+    const fb = t.closest('[data-wfile]');
+    if (fb) return openFiles(fb);
     const dm = t.closest('[data-wdemo]');
     if (dm) { err(''); busy(dm, true); const r = await native.sync.demo(); if ($('#welcome')) busy(dm, false); return handle(r); }
     const wb = t.closest('[data-wweb]');
@@ -412,6 +443,11 @@ function welcomeApp(root) {
     if ($('#welcome')) busy(b, false, label);
     handle(r);
   };
+  // desktop: a file dropped on the start screen opens too
+  if (!MOBILE) {
+    root.ondragover = (e) => { if (hasFiles(e)) e.preventDefault(); };
+    root.ondrop = (e) => { if (!hasFiles(e)) return; e.preventDefault(); desktopFiles([...e.dataTransfer.files]); };
+  }
   root.onkeydown = (e) => {
     if (e.key !== 'Enter' || !e.target.closest('.w2-inp')) return;
     const b = $('[data-wverify]') || $('[data-wlogin]');
@@ -684,7 +720,7 @@ function printerDialog() {
     if (c) { navigator.clipboard?.writeText(c.dataset.copy).then(() => toast(_t('הועתק'))); return; }
     const os = t.closest('[data-os]');
     if (os) { $$('[data-os]', box).forEach((b) => b.classList.toggle('on', b === os)); $('#steps', box).innerHTML = steps(os.dataset.os); return; }
-    if (t.closest('[data-goinbox]')) { e.preventDefault(); box.remove(); S.view = 'inbox'; S.tag = null; S.folder = null; renderAll(); }
+    if (t.closest('[data-goinbox]')) { e.preventDefault(); box.remove(); rememberScreen(); S.view = 'inbox'; S.tag = null; S.folder = null; renderAll(); }
   });
   document.body.appendChild(box);
 }
@@ -899,7 +935,7 @@ async function nativeSettings() {
     if (t === box || t.closest('[data-close]')) { box.remove(); return; }
     const m = t.closest('[data-mode]');
     if (m) { collect(); st.mode = m.dataset.mode; draw(); return; }
-    if (t.closest('[data-goinbox]')) { e.preventDefault(); box.remove(); S.view = 'inbox'; S.tag = null; S.folder = null; renderAll(); return; }
+    if (t.closest('[data-goinbox]')) { e.preventDefault(); box.remove(); rememberScreen(); S.view = 'inbox'; S.tag = null; S.folder = null; renderAll(); return; }
     const lw = t.closest('[data-loginweb]');
     if (lw) {
       collect();
@@ -1246,7 +1282,7 @@ function renderShell() {
         setProgress(null);
         await syncPrints(true);
         if (r && r.ok === false && !r.skipped) toast(_t('המשיכה מ-Bambu נכשלה: ') + (r.error || ''), true);
-        else if (r && r.ok && !r.added) toast(_t('אין הדפסות חדשות ב-Bambu'));
+        else if (r && r.ok && !r.added && !MOBILE) toast(_t('אין הדפסות חדשות ב-Bambu')); // the phone: the pull itself was the answer, no notification
       }
     }
   };
@@ -1293,6 +1329,7 @@ function renderShell() {
     const b = e.target.closest('[data-nav]');
     if (!b) return;
     const [kind, val] = [b.dataset.nav, b.dataset.val];
+    rememberScreen();
     if (kind === 'view') { S.view = val; S.tag = null; S.folder = null; lib.data.prefs = { ...(lib.data.prefs || {}), view: val }; lib.save(); }
     if (kind === 'tag') { S.tag = S.tag === val ? null : val; }
     if (kind === 'folder') { S.folder = S.folder === val ? null : val; }
@@ -1342,11 +1379,13 @@ async function importFiles(files) {
   files = files.filter((f) => fileKind(f.name));
   if (!files.length) { toast(_t('אפשר להוסיף רק קבצי STL או 3MF'), true); return; }
   const dir = S.folder || '';
+  const paths = [];
   for (const f of files) {
-    try { await lib.importFile(f, dir); } catch (e) { toast(_t`ההעתקה של ${f.name} נכשלה: ${e.message}`, true); }
+    try { paths.push((await lib.importFile(f, dir)).path); } catch (e) { toast(_t`ההעתקה של ${f.name} נכשלה: ${e.message}`, true); }
   }
-  toast(_t`${files.length} קבצים נוספו${dir ? _t(' לתיקייה ') + dir : ''}`);
+  toast((paths.length === 1 ? _t('קובץ אחד נוסף') : _t`${paths.length} קבצים נוספו`) + (dir ? _t(' לתיקייה ') + dir : ''));
   await rescan(false);
+  return paths;
 }
 
 /* ---- files from the phone (MOBILE && native.deviceFiles): picked in the app, or opened / shared from another app */
@@ -1387,9 +1426,38 @@ async function addDeviceFiles(r, opened) {
   S.openPlate = 0; S.tab = 'details';
   openModal(m.id);
 }
-// opened / shared before the app is set up (welcome screen): say so once; the file waits in the queue and opens after setup
+/* no Bambu account and no printer: just open 3D files ("Open a 3D file" on the start screen, or Open with / Share before setup).
+   The app's own library, sync off: nothing goes to Bambu until signing in (Settings) */
+let filesOnlyP = null;
+function startFilesOnly() {
+  if (S.libOk) return libReadyP;
+  if (!filesOnlyP) filesOnlyP = (async () => {
+    const root = $('#root');
+    root.onclick = root.onkeydown = root.ondragover = root.ondrop = null; // the start screen's handlers
+    const info = await native.useCloud({ files: true });
+    S.internalLib = true;
+    await openLibrary(new NativeDirHandle('', info.name));
+    // no prints without an account: the next start opens on the files, not on an empty "successful prints"
+    if (lib && lib.data && !(lib.data.prefs && lib.data.prefs.view)) { lib.data.prefs = { ...(lib.data.prefs || {}), view: 'all' }; lib.save(); }
+  })().catch((e) => { filesOnlyP = null; throw e; });
+  return filesOnlyP;
+}
+// desktop: files chosen or dropped on the start screen (or later) -> into the library, the first one opens in 3D
+async function openPickedFiles(files) {
+  await startFilesOnly();
+  await libReadyP;
+  const paths = await importFiles(files);
+  const p = paths && paths[0];
+  const m = p && M.list().find((x) => x.versions.some((v) => v.path === p));
+  if (!m) return;
+  S.view = 'all'; S.tag = null; S.folder = null; S.src = null; renderAll();
+  if (S.open) closeModal();
+  S.openPlate = 0; S.tab = 'details';
+  openModal(m.id);
+}
+// opened / shared before the app is set up (start screen): open it now, no account needed
 let devWaiting = 0;
-function devWelcomeNote() { if (devWaiting && S.welcome && !S.libOk) toast(_t('הקובץ יפתח אחרי שתסיים את ההגדרה')); }
+function devWelcomeNote() { if (devWaiting && S.welcome && !S.libOk) startFilesOnly().catch((e) => toast(_t('שגיאה בפתיחת הספרייה: ') + ((e && e.message) || e), true)); }
 if (MOBILE && native.deviceFiles && native.deviceFiles.onOpen) {
   // may fire right away (the file that launched the app), before the library is open: queue until its first scan, one at a time
   let devQ = libReadyP;
@@ -2324,6 +2392,15 @@ function closeModal() {
 }
 // Android Back: undo the last thing that is open (a dialog, the 3D view, the menu, the search, a filter,
 // a selection), the same as its close button. Returns false when nothing is open, and then the app exits.
+// the screens the user went through (list, filter, tag, folder): Back returns to the one before
+const screens = [];
+const screenNow = () => ({ view: S.view, tag: S.tag, folder: S.folder, src: S.src });
+const sameScreen = (a, b) => a.view === b.view && a.tag === b.tag && a.folder === b.folder && a.src === b.src;
+function rememberScreen() {
+  const cur = screenNow();
+  if (!screens.length || !sameScreen(screens[screens.length - 1], cur)) screens.push(cur);
+  if (screens.length > 30) screens.shift();
+}
 function goBack() {
   const ds = [...document.querySelectorAll('.dialog')];
   const d = ds[ds.length - 1];
@@ -2334,7 +2411,14 @@ function goBack() {
     if (d.isConnected) d.remove();
     return true;
   }
-  if (S.open) { closeModal(); return true; }
+  if (S.open) {
+    const asm = document.querySelector('#asm-on[aria-pressed="true"]'); // Assemble on: back to the plates first
+    if (asm) { asm.click(); return true; }
+    closeModal();
+    return true;
+  }
+  const wb = document.querySelector('#welcome [data-wback]'); // the sign-in code step: back to e-mail + password
+  if (wb) { wb.click(); return true; }
   const app = $('#app');
   if (app && app.classList.contains('side-open')) { app.classList.remove('side-open'); return true; }
   const q = $('#q');
@@ -2344,6 +2428,14 @@ function goBack() {
     return true;
   }
   if (S.selected && S.selected.size) { S.selected.clear(); renderGrid(); renderBulk(); return true; }
+  while (screens.length && sameScreen(screens[screens.length - 1], screenNow())) screens.pop();
+  if (screens.length) {
+    const p = screens.pop();
+    S.view = p.view; S.tag = p.tag; S.folder = p.folder; S.src = p.src;
+    if (lib && lib.data) { lib.data.prefs = { ...(lib.data.prefs || {}), view: p.view }; lib.save(); }
+    renderAll();
+    return true;
+  }
   if (S.tag || S.folder != null || S.src) { S.view = 'all'; S.tag = null; S.folder = null; S.src = null; renderAll(); return true; }
   return false;
 }

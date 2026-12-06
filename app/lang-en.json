@@ -709,5 +709,7 @@
  "הרכב": "Assemble",
  "מחכה לאתר של Bambu…": "Waiting for the Bambu website…",
  "כניסה דרך האתר של Bambu": "Sign in through the Bambu website",
- "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead."
+ "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead.",
+ "פתח קובץ תלת-ממד (STL / 3MF)": "Open a 3D file (STL / 3MF)",
+ "לא הצלחנו לקרוא את הקובץ": "Couldn't read the file"
 }

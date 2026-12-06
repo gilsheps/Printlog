@@ -33,4 +33,11 @@ export function setLang(l) {
   document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl';
 }
 export const getLang = () => lang;
+// back to the Hebrew source of a text that was already translated (a saved message shown later in either language)
+let HE = null;
+export function heOf(s) {
+  if (typeof s !== 'string') return s;
+  if (!HE) { HE = {}; for (const [k, v] of Object.entries(EN)) if (!(v in HE)) HE[v] = k; }
+  return HE[s] || s;
+}
 export const loc = () => (lang === 'en' ? 'en-GB' : 'he-IL');

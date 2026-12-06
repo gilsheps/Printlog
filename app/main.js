@@ -121,12 +121,13 @@ ipcMain.handle('fs:remove', async (_e, rel) => {
 const INTERNAL_LIB = () => path.join(app.getPath('userData'), 'library');
 const libInfo = (c) => (c.libraryInternal ? { path: c.library, name: 'Bambu Cloud', internal: true } : { path: c.library, name: path.basename(c.library) });
 ipcMain.handle('lib:get', () => { const c = cfg(); return c.library && fs.existsSync(c.library) ? libInfo(c) : null; });
-ipcMain.handle('lib:useCloud', () => {
+// files: just open 3D files, no account: the same internal library, sync stays off (no request to Bambu) until signing in
+ipcMain.handle('lib:useCloud', (_e, o) => {
   const c = cfg();
   c.library = INTERNAL_LIB();
   c.libraryInternal = true;
   fs.mkdirSync(c.library, { recursive: true });
-  if (c.mode === 'off' || !c.mode) c.mode = 'cloud';
+  if (!(o && o.files) && (c.mode === 'off' || !c.mode)) c.mode = 'cloud';
   saveCfg(c);
   engine.start();
   return libInfo(c);

@@ -4,7 +4,7 @@
 //  - Device files: the browser build's native.deviceFiles.pick() opens a hidden <input type=file
 //    id="devicefiles-input">; "Open with" / Share is simulated with shelfNative.deviceFiles._testOpen().
 'use strict';
-const { test: base, expect, goView, openDrawer, runSweep, shot, rect, viewport, inside, unnamedButtons, expectMessage, isMobile } = require('./support/fixtures');
+const { test: base, expect, goView, openDrawer, runSweep, shot, rect, viewport, inside, unnamedButtons, expectMessage, isMobile, noteShown } = require('./support/fixtures');
 
 const DESIGN = { Benchy: 424242, 'Phone stand': 515151 };
 const MW = (id) => `https://makerworld.com/en/models/${id}`;
@@ -211,7 +211,8 @@ test.describe('files from the device', () => {
     await shot(app, testInfo, 'devfiles-open-txt');
     if (await isMobile(app)) {
       const n = JSON.parse(await app.evaluate(() => localStorage.getItem('shelf-notes')));
-      expect(n.list[0]).toMatchObject({ text: T[lang].onlyOpen, err: true });
+      expect(n.list[0]).toMatchObject({ text: T.he.onlyOpen, err: true }); // kept in Hebrew (the source), shown in the language of the moment
+      expect(noteShown(n.list[0].text, lang)).toBe(T[lang].onlyOpen);
     } else {
       const t = app.locator('#toasts .toast', { hasText: T[lang].onlyOpen });
       expect(inside(await rect(t), await viewport(app)), 'toast inside the screen').toBe(true);
