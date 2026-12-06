@@ -140,13 +140,21 @@ test('assemble: closing the 3D view while it records stops the recording quietly
   test.setTimeout(90000);
   await openAssembly(app);
   await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 30000 });
-  let downloads = 0;
-  app.on('download', () => { downloads++; });
+  // a video saved BEFORE the close is right (a starved page can finish the clock-driven recording before
+  // the click lands); one saved after it is the bug. Both moments are stamped in the page, so the order is exact.
+  await app.evaluate(() => {
+    const c = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (this.download) window.__savedAt ??= performance.now(); return c.call(this); };
+    document.addEventListener('click', (e) => { if (e.target.closest('#close')) window.__closedAt ??= performance.now(); }, true);
+  });
   await app.locator('#asm-export').click();
   await expect(app.locator('#asm-export')).toBeDisabled({ timeout: 15000 });
   await app.locator('#close').click();
   await expect(app.locator('#modal')).toBeHidden();
   await app.waitForTimeout(10000); // longer than the whole recording
-  expect(downloads, 'no video saved for a closed view').toBe(0);
+  const { savedAt, closedAt } = await app.evaluate(() => ({ savedAt: window.__savedAt, closedAt: window.__closedAt }));
+  expect(closedAt, 'the close was clicked').toBeTruthy();
+  test.skip(savedAt != null && savedAt < closedAt, 'the recording finished before the close landed (machine overloaded)');
+  expect(savedAt, 'no video saved after the view was closed').toBeUndefined();
   await expect(app.getByText(/לא הצלחנו לייצא את הסרטון|Couldn't export the video/)).toHaveCount(0);
 });
