@@ -343,6 +343,22 @@ button.cloudbtn:not(.on):hover{color:var(--ink);border-color:var(--accent)}
 .stage .plates label input[type=range]{width:110px;accent-color:var(--accent)}
 .stage .plates .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);display:inline-flex}
 .stage .plates .btn svg{width:13px;height:13px}
+.plates.busy{pointer-events:none}
+.plates.busy>.prow>:not(#asm-export){opacity:.5}
+/* phone: the assembly controls in a strip of their own under the 3D view (placePlates in app.js), wrapping,
+   nothing cut off, 34px tap targets; the model keeps the whole view */
+.modal>.plates.asm{display:flex;flex-direction:column;gap:8px;padding:8px 10px;background:var(--panel);border-top:1px solid var(--line);min-width:0;min-height:0;overflow-y:auto}
+.modal>.plates.asm .prow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
+.modal>.plates.asm .prow:empty{display:none}
+.modal>.plates.asm .btn{min-height:34px;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal>.plates.asm .btn.on{border-color:var(--accent);background:var(--accent-soft)}
+.modal>.plates.asm .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.modal>.plates.asm .btn svg{width:13px;height:13px}
+.modal>.plates.asm #asm-t{flex:1 1 100%;order:5;min-width:0;height:34px;accent-color:var(--accent)}
+.modal>.plates.asm label{display:inline-flex;align-items:center;gap:6px;min-height:34px;font-size:13px;color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:0 9px;min-width:0;max-width:100%}
+.modal>.plates.asm label select{font:inherit;border:0;background:transparent;color:var(--ink);min-width:0;max-width:100%;padding:3px 2px}
+.modal>.plates.asm .asm-z{flex:1 1 100%}
+.modal>.plates.asm .asm-z input{flex:1;min-width:0;height:34px;accent-color:var(--accent)}
 .stage .nav{position:absolute;top:14px;left:54px;display:flex;gap:6px}
 /* close: the dialog's left corner (in Hebrew that's the outer side, over the details panel) */
 .modal{position:relative}
@@ -502,6 +518,7 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   .info{border-inline-start:0;border-top:1px solid var(--line)}
 }
 @media (max-width: 760px){
+  .modal.asm-phone{grid-template-rows:minmax(0,1fr) auto minmax(0,24%)}
   #app{grid-template-columns:minmax(0,1fr)}
   aside.side{display:none}
   header.top .logo{cursor:pointer}

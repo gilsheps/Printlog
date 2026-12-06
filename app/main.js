@@ -365,6 +365,14 @@ open "$1"
   } catch (e) { return { ok: false, error: e.code === 'EACCES' ? _t('אין הרשאה להחליף את האפליקציה בתיקייה הזו') : e.message }; }
 });
 ipcMain.handle('app:open', (_e, url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) shell.openExternal(url); });
+ipcMain.handle('video:save', async (_e, name, bytes, ext) => {
+  const kind = ext === 'mp4' ? 'mp4' : 'webm';
+  const base = String(name || 'assembly').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 100) || 'assembly';
+  const r = await dialog.showSaveDialog(win, { title: _t('שמירת סרטון ההרכבה'), defaultPath: path.join(app.getPath('videos'), `${base}.${kind}`), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  await fs.promises.writeFile(r.filePath, Buffer.from(bytes));
+  return { ok: true, path: r.filePath };
+});
 ipcMain.handle('mw:mine', (_e, o) => makerworld.mine(cfg(), { refresh: !!(o && o.refresh) }));
 
 /* ---------------- window, tray, notifications */

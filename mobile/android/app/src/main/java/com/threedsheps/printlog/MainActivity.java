@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SecureStorePlugin.class); // the Bambu token, encrypted with the Android Keystore
         registerPlugin(BambuWebPlugin.class); // "sign in through the Bambu website" (Apple / Facebook / Google accounts)
         registerPlugin(DeviceFilesPlugin.class); // STL / 3MF from the device picker and from "Open with" / Share
+        registerPlugin(VideoSharePlugin.class); // the assembly animation: saved to Movies/PrintLog and shared
         super.onCreate(savedInstanceState);
 
         // Back: the app closes what is open first (a dialog, the 3D view, the menu, the search, a filter),

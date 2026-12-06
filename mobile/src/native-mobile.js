@@ -572,6 +572,7 @@ const started = start();
 // picker and the share grant give access to each file). In a desktop browser (development / tests) they go
 // to the IndexedDB library root, with the same naming.
 const DeviceFiles = registerPlugin('DeviceFiles');
+const VideoShare = registerPlugin('VideoShare'); // see VideoSharePlugin.java
 const isModelName = (n) => /\.(stl|3mf)$/i.test(n);
 const cleanName = (n) => String(n || '').split(/[\\/]/).pop().replace(/[\x00-\x1f:*?"<>|]+/g, ' ').replace(/^[.\s]+/, '').trim();
 const okName = (n) => isModelName(cleanName(n));
@@ -730,6 +731,24 @@ window.shelfNative = {
       const use = isDemo(c) ? { ...c, cloud: undefined } : c;
       return makerworld.mine(use, { refresh: !!(o && o.refresh), fetchImpl: (u, x = {}) => nativeFetch(u, { ...x, signal: undefined, timeout: 15000 }) });
     },
+  },
+  // the assembly animation: saved to the phone (Movies/PrintLog) and offered to the share sheet; in a desktop
+  // browser (development / tests) it's downloaded. -> { ok, gallery } | { canceled: true }
+  saveVideo: async (name, bytes, ext) => {
+    const mime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
+    if (!IS_NATIVE) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      a.download = `${name}.${ext}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      return { ok: true, downloaded: true };
+    }
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    const r = await VideoShare.save({ name, mime, data: btoa(bin), share: true });
+    return { ok: true, gallery: !!r.gallery };
   },
   openUrl: async (url) => { if (/^https:\/\/(github\.com|e\.bambulab\.com|makerworld\.com|makerworld\.com\.cn)\//.test(url)) window.location.href = url; },
   onSync: (cb) => { syncListeners.push(cb); },

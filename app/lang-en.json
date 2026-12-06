@@ -709,5 +709,14 @@
  "הרכב": "Assemble",
  "מחכה לאתר של Bambu…": "Waiting for the Bambu website…",
  "כניסה דרך האתר של Bambu": "Sign in through the Bambu website",
- "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead."
+ "Google לא מאפשרים להתחבר מתוך אפליקציה. אפשר ללחוץ \"שלח לי קוד למייל\" עם המייל של חשבון ה-Bambu.": "Google doesn't allow signing in from inside an app. Use \"Email me a code\" with your Bambu account email instead.",
+ "מקליט {}%": "Recording {}%",
+ "הרכבה": "Assembly",
+ "הסרטון נשמר בגלריה (Movies/PrintLog)": "Video saved to the gallery (Movies/PrintLog)",
+ "הסרטון נשמר: {}": "Video saved: {}",
+ "הסרטון מוכן": "Video ready",
+ "לא הצלחנו לייצא את הסרטון": "Couldn't export the video",
+ "סרטון של ההרכבה, לשליחה ללקוחות": "A video of the assembly, to send to customers",
+ "ייצוא סרטון": "Export video",
+ "שמירת סרטון ההרכבה": "Save the assembly video"
 }
