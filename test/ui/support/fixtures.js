@@ -45,7 +45,9 @@ const test = base.test.extend({
     if (loginWeb) await installLoginWeb(context, loginWeb);
     const cfg = { library: true, mode: 'cloud', cloud: { email: 'tester@example.com', region: 'global', user: 'u_1000001' }, printers: PRINTERS, options: { lang, notify: false, intervalMin: 10 } };
     await context.addInitScript(seedScript, { cfg, token: TOKEN, theme });
-    await page.goto(BASE + '/');
+    // domcontentloaded: the 'load' event waits for every font / cover request, and one stalled request hung the
+    // fixture for the whole test timeout; waitReady below checks what the tests need
+    await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
     await waitReady(page);
     await use(page);
   },
@@ -94,7 +96,22 @@ const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bott
 // the phone build (#app.mobile) shows no pop-up toasts: every message goes to the notifications list behind
 // the bell (localStorage 'shelf-notes'). Elsewhere (a non-mobile renderer) it is a toast as before.
 const isMobile = (page) => page.locator('#app.mobile').count().then((n) => n > 0);
-const noteTexts = (page) => page.evaluate(() => { try { return (JSON.parse(localStorage.getItem('shelf-notes') || 'null') || { list: [] }).list.map((x) => x.text); } catch { return []; } });
+// The list keeps each message's Hebrew source (src/i18n.js heOf) and shows it in the language of the moment
+// (tx(heOf(text))): noteShown does the same here, from app/lang-en.json, so the tests compare what the user sees.
+const EN = require('../../../app/lang-en.json');
+let HE = null;
+function heOf(s) {
+  if (typeof s !== 'string') return s;
+  if (!HE) { HE = {}; for (const [k, v] of Object.entries(EN)) if (!(v in HE)) HE[v] = k; }
+  return HE[s] || s;
+}
+const noteShown = (text, lang) => (lang === 'en' ? EN[heOf(text)] || heOf(text) : heOf(text));
+const rawNotes = (page) => page.evaluate(() => { try { return JSON.parse(localStorage.getItem('shelf-notes') || 'null') || { list: [] }; } catch { return { list: [] }; } });
+// the texts as the list shows them now (in the page's current language)
+async function noteTexts(page) {
+  const [n, lang] = await Promise.all([rawNotes(page), page.evaluate(() => document.documentElement.lang)]);
+  return (n.list || []).map((x) => noteShown(x.text, lang));
+}
 // waits until `text` (string: contained, or RegExp) was shown: in the notifications list on the phone, a toast elsewhere
 async function expectMessage(page, text, opts = {}) {
   const timeout = opts.timeout || 10000;
@@ -121,7 +138,7 @@ async function openPrinterScreen(page) {
   await expect(page.locator('.box.printer-screen')).toBeVisible();
 }
 
-module.exports = { test, expect, waitReady, isMobile, noteTexts, expectMessage, openPrinterScreen, goView, openDrawer, runSweep, shot, rect, viewport, inside, overlap, isNarrow };
+module.exports = { test, expect, waitReady, isMobile, noteTexts, rawNotes, noteShown, heOf, EN,expectMessage, openPrinterScreen, goView, openDrawer, runSweep, shot, rect, viewport, inside, overlap, isNarrow };
 
 // visible buttons / links / role=button inside `root` with no accessible name (text, aria-label, title, labelledby, img alt)
 async function unnamedButtons(page, root = 'body') {

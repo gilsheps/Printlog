@@ -34,6 +34,15 @@ async function infoMessage(page) {
   await page.locator('.box.settings [data-save]').click();
   await expect(page.locator('.box.settings')).toHaveCount(0);
 }
+// the language the way a user changes it: Settings > language > save (the app reloads)
+async function switchLang(page, l) {
+  await page.locator('#settings').click();
+  await expect(page.locator('.box.settings')).toBeVisible();
+  await page.locator('.box.settings #olang').selectOption(l);
+  await page.locator('.box.settings [data-save]').click(); // reloads the page in the new language
+  await expect(page.locator('html')).toHaveAttribute('lang', l, { timeout: 20000 });
+  await expect(page.locator('#grid .card').first()).toBeVisible({ timeout: 15000 });
+}
 const errorMessage = (page) => page.evaluate(() => window.shelfNative.deviceFiles._testOpen([{ name: 'readme.txt', bytes: [104, 105] }]));
 
 // extra copies for review, outside the repo (PRINTLOG_UI_NOTIF_SHOTS=<dir>)
@@ -98,7 +107,7 @@ test.describe('notifications list (phone 390x844)', () => {
     await expect(app.locator('#toasts .toast')).toHaveCount(0);
     const st = await notes(app);
     expect(st.unread).toBe(true);
-    expect(st.list[0]).toMatchObject({ text: T[lang].saved, err: false });
+    expect(st.list[0]).toMatchObject({ text: T.he.saved, err: false }); // kept in Hebrew (the source), shown in the language of the moment
 
     // the dot: a badge in the bell's top end corner, inside the bell, on top, not over the icon's centre
     const { d, b, i, hit, title } = await bell(app).evaluate((e) => {
@@ -152,8 +161,8 @@ test.describe('notifications list (phone 390x844)', () => {
     expect(await toastsSeen(app), 'a toast popped up on the phone').toEqual([]);
     // (the start-up sync may add its own messages around ours: look ours up by text)
     const st = await notes(app);
-    const mine = st.list.filter((x) => x.text === T[lang].onlyOpen || x.text === T[lang].saved).map((x) => [x.text, !!x.err, x.n || 1]);
-    expect(mine).toEqual([[T[lang].onlyOpen, true, 3], [T[lang].saved, false, 1]]);
+    const mine = st.list.filter((x) => x.text === T.he.onlyOpen || x.text === T.he.saved).map((x) => [x.text, !!x.err, x.n || 1]);
+    expect(mine).toEqual([[T.he.onlyOpen, true, 3], [T.he.saved, false, 1]]);
     await expect(bell(app)).toHaveClass(/has-new/);
     await bell(app).click();
     const errRow = dialog(app).locator('.note', { hasText: T[lang].onlyOpen });
@@ -200,9 +209,9 @@ test.describe('notifications list (phone 390x844)', () => {
     const st = await notes(app);
     expect(st.list.length, 'list capped at 50').toBe(50);
     const texts = st.list.map((x) => x.text);
-    expect(texts, 'the new message kept').toContain(T[lang].onlyOpen);
+    expect(texts, 'the new message kept').toContain(T.he.onlyOpen);
     expect(texts, 'the oldest one dropped').not.toContain('old 49');
-    expect(texts.indexOf(T[lang].onlyOpen) < texts.indexOf('old 0'), 'newest first').toBe(true);
+    expect(texts.indexOf(T.he.onlyOpen) < texts.indexOf('old 0'), 'newest first').toBe(true);
     await expect(bell(app)).toHaveClass(/has-new/);
   });
 
@@ -288,6 +297,57 @@ test.describe('notifications list (phone 390x844)', () => {
     await shot(app, testInfo, 'notif-long-scrolled');
     await d.locator('[data-close]').click();
     await expect(dialog(app)).toHaveCount(0);
+  });
+
+  // the list keeps the Hebrew source of each message and shows it in the language of the moment
+  test('language: a message made in one language shows in the other after switching; the same message again is ×2', async ({ app, lang }, testInfo) => {
+    const other = lang === 'he' ? 'en' : 'he';
+    await infoMessage(app);
+    expect((await notes(app)).list.find((x) => x.text === T.he.saved), 'stored in Hebrew').toBeTruthy();
+    await switchLang(app, other);
+    await bell(app).click();
+    const row = dialog(app).locator('.note', { hasText: T[other].saved });
+    await expect(row).toHaveCount(1);
+    await expect(dialog(app).locator('.note', { hasText: T[lang].saved })).toHaveCount(0);
+    await shot(app, testInfo, 'notif-lang-switched');
+    await dialog(app).locator('[data-close]').click();
+    // the same message, now made in the other language: one row, ×2, still in Hebrew in storage
+    await infoMessage(app);
+    const st = await notes(app);
+    const mine = st.list.filter((x) => [T.he.saved, T.en.saved].includes(x.text));
+    expect(mine.map((x) => [x.text, x.n || 1]), 'one row for both languages').toEqual([[T.he.saved, 2]]);
+    await bell(app).click();
+    await expect(row).toHaveCount(1);
+    await expect(row.locator('.ncount')).toHaveText('×2');
+    // and back: the row follows again
+    await dialog(app).locator('[data-close]').click();
+    await switchLang(app, lang);
+    await bell(app).click();
+    await expect(dialog(app).locator('.note', { hasText: T[lang].saved }).locator('.ncount')).toHaveText('×2');
+  });
+
+  test('language: an old note stored in English shows in the app language, and dedupes with a new one', async ({ app, lang }, testInfo) => {
+    const at = new Date(Date.now() - 3600e3).toISOString();
+    await app.evaluate((a) => localStorage.setItem('shelf-notes', JSON.stringify({ unread: true, list: [
+      { text: 'No new prints on Bambu', at: a, n: 2 },
+      { text: 'Settings saved', at: a },
+    ] })), at);
+    await app.reload();
+    await expect(bell(app)).toHaveClass(/has-new/, { timeout: 15000 });
+    await bell(app).click();
+    const noNew = lang === 'he' ? 'אין הדפסות חדשות ב-Bambu' : 'No new prints on Bambu';
+    const r1 = dialog(app).locator('.note', { hasText: noNew });
+    await expect(r1).toHaveCount(1);
+    await expect(r1.locator('.ntext')).toHaveText(`${noNew} ×2`);
+    if (lang === 'he') await expect(dialog(app).locator('.note', { hasText: 'No new prints on Bambu' })).toHaveCount(0);
+    await shot(app, testInfo, 'notif-old-english');
+    await dialog(app).locator('[data-close]').click();
+    // a new "settings saved" (stored in Hebrew) joins the old English one
+    await infoMessage(app);
+    const mine = (await notes(app)).list.filter((x) => [T.he.saved, T.en.saved].includes(x.text));
+    expect(mine.map((x) => [x.text, x.n || 1]), 'old English + new Hebrew = one row').toEqual([[T.he.saved, 2]]);
+    await bell(app).click();
+    await expect(dialog(app).locator('.note', { hasText: T[lang].saved }).locator('.ncount')).toHaveText('×2');
   });
 
   // the review shots: the header with the red dot and the open list with a few messages (one error)

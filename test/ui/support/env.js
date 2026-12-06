@@ -3,8 +3,10 @@
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../../..');
-const OUT = path.join(__dirname, '..', '.out'); // build output of this suite (gitignored)
 const PORT = +process.env.PRINTLOG_UI_PORT || 18791; // the page + same-origin proxy
+// another port = another run at the same time: its own build, results and screenshots (.out-<port>, shots-<port>)
+const TAG = process.env.PRINTLOG_UI_PORT ? '-' + PORT : '';
+const OUT = path.join(__dirname, '..', '.out' + TAG); // build output of this suite (gitignored)
 const MOCK_PORT = PORT + 1; // mobile/test/mock-bambu.js
 const BASE = `http://localhost:${PORT}`;
 
@@ -16,4 +18,4 @@ const PRINTERS = [
   { serial: '03A00TEST000002', name: 'Desk A1', model: 'A1' },
 ];
 
-module.exports = { ROOT, OUT, PORT, MOCK_PORT, BASE, TOKEN, PRINTERS, SHOTS: path.join(__dirname, '..', 'shots') };
+module.exports = { ROOT, OUT, PORT, MOCK_PORT, BASE, TOKEN, PRINTERS, SHOTS: path.join(__dirname, '..', 'shots' + TAG) };

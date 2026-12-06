@@ -718,5 +718,7 @@
  "לא הצלחנו לייצא את הסרטון": "Couldn't export the video",
  "סרטון של ההרכבה, לשליחה ללקוחות": "A video of the assembly, to send to customers",
  "ייצוא סרטון": "Export video",
- "שמירת סרטון ההרכבה": "Save the assembly video"
+ "שמירת סרטון ההרכבה": "Save the assembly video",
+ "פתח קובץ תלת-ממד (STL / 3MF)": "Open a 3D file (STL / 3MF)",
+ "לא הצלחנו לקרוא את הקובץ": "Couldn't read the file"
 }

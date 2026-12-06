@@ -81,7 +81,7 @@ function startProxy(file) {
 
 module.exports = async () => {
   for (const p of [PORT, MOCK_PORT]) if (!(await portFree(p))) throw new Error(`port ${p} is busy: stop what uses it or set PRINTLOG_UI_PORT`);
-  fs.rmSync(path.join(__dirname, 'shots'), { recursive: true, force: true });
+  fs.rmSync(require('./support/env').SHOTS, { recursive: true, force: true });
   buildPhone();
   const model = make3mf();
   const log = fs.openSync(path.join(OUT, 'mock.log'), 'w');

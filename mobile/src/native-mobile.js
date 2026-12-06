@@ -659,13 +659,15 @@ window.shelfNative = {
   deviceFiles,
   gdrive: { status: async () => ({ available: false, connected: false, email: '' }) },
   getLibrary: async () => { await started; return cfg().library ? LIB : null; },
-  useCloud: async () => {
+  // { files: true }: only open 3D files, no account; nothing goes to Bambu until signing in
+  useCloud: async (o) => {
     await started;
     const c = cfg();
     c.library = true;
-    if (c.mode === 'off' && c.cloud && c.cloud.token) c.mode = 'cloud';
+    if (!(o && o.files) && c.mode === 'off' && c.cloud && c.cloud.token) c.mode = 'cloud';
     await saveCfg(c);
     if (!out) await openOut();
+    if (o && o.files) return LIB;
     loopHistory();
     ensureLive();
     return LIB;
