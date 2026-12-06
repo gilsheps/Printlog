@@ -70,7 +70,9 @@ test('assemble: controls stay inside the view and off the other buttons; no layo
   const v = await viewport(app);
   const stage = await rect(app.locator('.stage'));
   const row = await rect(app.locator('#plates'));
-  expect(row.left >= stage.left - 1 && row.right <= stage.right + 1, `controls ${JSON.stringify(row)} inside the stage ${JSON.stringify(stage)}`).toBe(true);
+  // on a phone the controls sit under the view (the next test); elsewhere they are inside it
+  const narrow = await app.evaluate(() => window.matchMedia('(max-width: 760px)').matches);
+  expect(row.left >= stage.left - 1 && row.right <= stage.right + 1, `controls ${JSON.stringify(row)} within the stage's width ${JSON.stringify(stage)}`).toBe(true);
   // each row is on screen (on phones a row scrolls sideways, so a button may be partly scrolled out)
   for (const el of await app.locator('#plates .prow').all()) expect(inside(await rect(el), v), 'controls row on screen').toBe(true);
   for (const sel of ['.stage .tools .btn', '.stage .nav .btn', '#close', '#dims']) {
@@ -80,7 +82,8 @@ test('assemble: controls stay inside the view and off the other buttons; no layo
     }
   }
   // the model keeps most of the view
-  expect(row.bottom - row.top, 'controls height').toBeLessThanOrEqual(100) // two rows;
+  if (narrow) expect(stage.bottom - stage.top, 'the model keeps most of the screen').toBeGreaterThanOrEqual(0.4 * v.h);
+  else expect(row.bottom - row.top, 'controls height').toBeLessThanOrEqual(100); // two rows
   expect(await runSweep(app, { root: '#modal', ignore: ['canvas'], scrollX: ['#plates .prow'] }), 'layout problems in assembly mode').toEqual([]);
   await shot(app, testInfo, 'assemble-layout');
 });
@@ -93,4 +96,57 @@ test('a11y: assembly controls have accessible names', async ({ app }) => {
     expect(name.length, `${sel} has a name`).toBeGreaterThan(2);
   }
   await expect(app.locator('#asm-on')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('assemble: Export makes a playable video of the assembly (MP4 or WebM)', async ({ app }, testInfo) => {
+  test.setTimeout(150000);
+  await openAssembly(app);
+  const exp = app.locator('#asm-export');
+  await expect(exp).toBeVisible();
+  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 30000 }); // the opening animation is over
+  const dl = app.waitForEvent('download', { timeout: 60000 });
+  await exp.click();
+  await expect(exp).toBeDisabled({ timeout: 15000 }); // while it records, the controls wait
+  const d = await dl;
+  expect(d.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  const file = testInfo.outputPath(d.suggestedFilename());
+  await d.saveAs(file);
+  const head = require('fs').readFileSync(file).subarray(0, 12);
+  // MP4 has "ftyp" at byte 4, WebM starts with the EBML magic 1A 45 DF A3
+  expect(head.subarray(4, 8).toString('latin1') === 'ftyp' || head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])), `a real video file (${head.toString('hex')})`).toBe(true);
+  expect(require('fs').statSync(file).size, 'more than a header').toBeGreaterThan(4000); // a loaded machine drops frames: small but whole
+  await expect(exp).toBeEnabled({ timeout: 10000 });
+  await expect(app.locator('#asm-t')).toHaveValue('1000'); // back to assembled
+});
+
+test('assemble on a phone: the controls sit under the 3D view, not over it', async ({ app }) => {
+  await openAssembly(app);
+  const narrow = await app.evaluate(() => window.matchMedia('(max-width: 760px)').matches);
+  const stage = await rect(app.locator('.stage'));
+  const row = await rect(app.locator('#plates'));
+  if (narrow) {
+    expect(row.top, 'controls below the view').toBeGreaterThanOrEqual(stage.bottom - 1);
+    // a <select> sits in a 34px label: the label is the tap target
+    for (const b of await app.locator('#plates .btn, #plates label, #plates input[type=range]').all()) {
+      const r = await rect(b);
+      expect(r.bottom - r.top, 'tap target height').toBeGreaterThanOrEqual(33.5);
+    }
+  } else {
+    expect(row.bottom, 'controls inside the view').toBeLessThanOrEqual(stage.bottom + 1);
+  }
+});
+
+test('assemble: closing the 3D view while it records stops the recording quietly', async ({ app }) => {
+  test.setTimeout(90000);
+  await openAssembly(app);
+  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 30000 });
+  let downloads = 0;
+  app.on('download', () => { downloads++; });
+  await app.locator('#asm-export').click();
+  await expect(app.locator('#asm-export')).toBeDisabled({ timeout: 15000 });
+  await app.locator('#close').click();
+  await expect(app.locator('#modal')).toBeHidden();
+  await app.waitForTimeout(10000); // longer than the whole recording
+  expect(downloads, 'no video saved for a closed view').toBe(0);
+  await expect(app.getByText(/לא הצלחנו לייצא את הסרטון|Couldn't export the video/)).toHaveCount(0);
 });

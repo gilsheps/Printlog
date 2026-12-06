@@ -104,6 +104,12 @@ function addBed(group, b, { major, minor, fill, opacity = 1 }, all) {
   if (all) all.expandByPoint(new THREE.Vector3(b.x, 0, -b.y)).expandByPoint(new THREE.Vector3(b.x + b.w, 0, -(b.y + b.d)));
 }
 
+// the first video type this engine can record: MP4 (plays everywhere, WhatsApp included) before WebM
+export const VIDEO_TYPES = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+export function pickVideoMime(ok = (t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) {
+  return VIDEO_TYPES.find((t) => ok(t)) || '';
+}
+
 function disposeGroup(group) {
   group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
 }
@@ -281,6 +287,75 @@ export class Viewer {
     this.asmPlay = { t0: performance.now() - from * dur, dur, onTick };
   }
   stopAssembly() { this.asmPlay = null; }
+  // Records the assembly once, start to end, as a video: its own fixed-size renderer and camera, so the
+  // video has no buttons and doesn't depend on the window. Resolves { blob, mime, ext }.
+  // onProgress(0..1). MP4 where the engine records it (Chromium 126+), else WebM.
+  async recordAssembly({ width = 1280, height = 720, fps = 30, dur = 4200, hold = 700, onProgress } = {}) {
+    if (!this.asm || typeof MediaRecorder === 'undefined') throw new Error('no-recorder');
+    const mime = pickVideoMime();
+    if (!mime) throw new Error('no-recorder');
+    this.stopAssembly();
+    this.recAbort = false;
+    const before = this.asmT;
+    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    r.setPixelRatio(1);
+    r.setSize(width, height, false);
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    // the view's background (a radial gradient in the theme's colours), not transparent (black in a video)
+    const stops = (getComputedStyle(document.documentElement).getPropertyValue('--thumb-bg').match(/#[0-9a-f]{6}/gi) || ['#34332f', '#20201e']);
+    const bg = document.createElement('canvas');
+    bg.width = 320; bg.height = 180;
+    const g2 = bg.getContext('2d'), grad = g2.createRadialGradient(160, 36, 0, 160, 36, 200);
+    grad.addColorStop(0, stops[0]); grad.addColorStop(1, stops[stops.length - 1]);
+    g2.fillStyle = grad; g2.fillRect(0, 0, 320, 180);
+    const bgTex = new THREE.CanvasTexture(bg);
+    bgTex.colorSpace = THREE.SRGBColorSpace;
+    const sceneBg = this.scene.background;
+    this.scene.background = bgTex;
+    const canvas = r.domElement;
+    // off screen but in the document: some engines only capture a canvas that is attached
+    canvas.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + width + 'px;height:' + height + 'px;pointer-events:none';
+    document.body.appendChild(canvas);
+    const cam = new THREE.PerspectiveCamera(this.camera.fov, width / height, 0.1, 10000);
+    const target = frameCamera(cam, this.radius, this.height);
+    cam.lookAt(target);
+    const chunks = [];
+    const total = hold + dur + hold * 1.5, step = 1000 / fps;
+    let stream = null;
+    try {
+      stream = canvas.captureStream(fps);
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 });
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      const stopped = new Promise((res) => { rec.onstop = res; });
+      rec.start(250);
+      // driven by the clock, not a frame count: the recorder stamps frames by the clock, so a slow device
+      // drops frames but the video keeps its speed and the recording ends on time
+      const t0 = performance.now();
+      for (let ms = 0; ; ms = performance.now() - t0) {
+        const t = Math.max(0, Math.min(1, (ms - hold) / dur));
+        if (this.recAbort) { rec.stop(); await stopped; throw new Error('aborted'); }
+        this.setAssemblyT(t);
+        r.render(this.scene, cam);
+        if (onProgress) onProgress(Math.min(1, ms / total));
+        if (ms >= total) break;
+        const wait = step - ((performance.now() - t0) % step);
+        await new Promise((res) => setTimeout(res, wait));
+      }
+      rec.stop();
+      await stopped;
+    } finally {
+      if (stream) stream.getTracks().forEach((tr) => tr.stop());
+      canvas.remove();
+      r.dispose();
+      r.forceContextLoss(); // free the GL context now: phones allow few, and the oldest one is dropped
+      this.scene.background = sceneBg;
+      bgTex.dispose();
+      if (!this.recAbort) this.setAssemblyT(before);
+    }
+    if (!chunks.length) throw new Error('empty recording');
+    const type = mime.split(';')[0];
+    return { blob: new Blob(chunks, { type }), mime: type, ext: type === 'video/mp4' ? 'mp4' : 'webm' };
+  }
   show(parts) {
     this.plate.visible = true;
     this.clear();
@@ -309,6 +384,7 @@ export class Viewer {
   }
   destroy() {
     this.running = false;
+    this.recAbort = true; // a recording in progress stops at its next frame
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     if (this.group) disposeGroup(this.group);

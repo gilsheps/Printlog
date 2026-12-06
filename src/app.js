@@ -2,7 +2,7 @@ import { _t, tx, loc, getLang, heOf } from './i18n.js';
 import { Library, kvGet, kvSet, uid, baseName, dirName, stripExt, prettyName } from './store.js';
 import { parseModel, read3MFMeta, fileKind } from './parse.js';
 import { printerScreenHTML } from './printer.js';
-import { renderThumbnail, Viewer, bedLayout } from './render.js';
+import { renderThumbnail, Viewer, bedLayout, pickVideoMime } from './render.js';
 import { findSlots, fitEdge, boxOf, planAssembly, startShifts } from './assemble.js';
 import { readSyncFile, importPrints, attach, norm, isGeneric, entryResult } from './sync.js';
 import helperSrc from '../helper/shelf_sync.py';
@@ -2747,6 +2747,18 @@ function mergeModels(models) {
 }
 
 /* ================= model modal ================= */
+// Assembly on a phone: its controls go under the 3D view (a strip of their own) instead of over the model.
+// Tablet and desktop keep them in the view, like the plate buttons.
+const phoneWidth = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
+function placePlates(asm) {
+  const pe = $('#plates'), stage = $('#stage');
+  if (!pe || !stage) return;
+  const below = !!asm && phoneWidth.matches;
+  stage.parentElement.classList.toggle('asm-phone', below);
+  if (below && pe.parentElement === stage) stage.after(pe);
+  else if (!below && pe.parentElement !== stage) stage.insertBefore(pe, stage.querySelector('.tools'));
+}
+if (phoneWidth.addEventListener) phoneWidth.addEventListener('change', () => { const pe = $('#plates'); if (pe) placePlates(pe.classList.contains('asm')); });
 let viewer = null;
 function openModal(id) {
   S.open = id;
@@ -2890,6 +2902,7 @@ async function loadView(path) {
       const om = lib.data.models[S.open];
       const ps = om ? plateStatus(om) : {};
       pe.classList.remove('asm');
+      placePlates(false);
       pe.innerHTML = plates.map((p) => _t`<button class="btn small ${p.id === id ? 'on' : ''}" data-plate="${p.id}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''}${ps[p.id] === 'ok' ? ' ✓' : ps[p.id] === 'fail' ? ' ✗' : ''}</button>`).join('') + _t`<button class="btn small ${!id ? 'on' : ''}" data-plate="0">הכל</button>`
         + _t`<button class="btn small" id="asm-on" aria-pressed="false" title="איך החלקים מהפלטות מתחברים">הרכבה</button>`;
       pe.onclick = (e) => {
@@ -2927,6 +2940,42 @@ async function loadView(path) {
       return a;
     };
     const plateName = (pid) => { const p = plates.find((x) => x.id === pid); return _t`פלטה ${pid}` + (p && p.name ? ` · ${p.name}` : ''); };
+    // the assembly as a video file (MP4 where the engine records it, else WebM), to send to customers
+    const canRecord = typeof MediaRecorder !== 'undefined' && !!pickVideoMime();
+    const exportVideo = async (b) => {
+      if (!viewer || b.disabled) return;
+      const v = viewer, gone = () => viewer !== v || !b.isConnected; // the dialog closed, another model, or Assemble was left
+      const pe = $('#plates'), label = b.querySelector('span'), was = label.textContent;
+      b.disabled = true;
+      pe.classList.add('busy');
+      viewer.stopAssembly();
+      try {
+        const { blob, ext } = await v.recordAssembly({ onProgress: (p) => { label.textContent = _t`מקליט ${Math.round(p * 100)}%`; } });
+        const name = `${String(path).split('/').pop().replace(/\.(gcode\.)?3mf$/i, '')} - ${_t('הרכבה')}`;
+        if (gone()) return;
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let r;
+        if (native && native.saveVideo) r = await native.saveVideo(name, bytes, ext);
+        else { // a plain browser: download it
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = `${name}.${ext}`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+          r = { ok: true };
+        }
+        if (r && r.ok) toast(r.gallery ? _t('הסרטון נשמר בגלריה (Movies/PrintLog)') : r.path ? _t`הסרטון נשמר: ${r.path}` : _t('הסרטון מוכן'));
+      } catch (e) {
+        if (!gone()) toast(_t('לא הצלחנו לייצא את הסרטון'), true);
+      } finally {
+        if (!gone()) {
+          b.disabled = false;
+          label.textContent = was;
+          pe.classList.remove('busy');
+          v.setAssemblyT(1);
+          const tr = $('#asm-t'); if (tr) tr.value = 1000;
+        }
+      }
+    };
     const showAsm = (t = 1, play = false, bar = true) => {
       const a = A();
       const ids = a.plates.filter((pid) => pid !== a.base && plates.some((p) => p.id === pid));
@@ -2948,9 +2997,11 @@ async function loadView(path) {
       const pe = $('#plates');
       pe.classList.remove('hidden');
       pe.classList.add('asm');
+      placePlates(true);
       const tv = Math.round(t * 1000);
       pe.innerHTML = `<div class="prow asm-ctl">`
         + (plan.items.length ? _t`<button class="btn small primary" id="asm-play">${I.play}<span>הרכב</span></button><input type="range" id="asm-t" min="0" max="1000" value="${tv}" aria-label="שלב ההרכבה">` : '')
+        + (plan.items.length && canRecord ? `<button class="btn small" id="asm-export" title="${esc(_t('סרטון של ההרכבה, לשליחה ללקוחות'))}">${I.download}<span>${esc(_t('ייצוא סרטון'))}</span></button>` : '')
         + (slotted.length && plan.slots.length > 1 ? _t`<button class="btn small" id="asm-swap" title="כל חלק עובר לחריץ הבא">החלף שיוך</button>` : '')
         + (slotted.length ? _t`<button class="btn small" id="asm-flip" title="הפנים של החלק פונות לצד השני">הפוך צד</button>` : '')
         + (stacked.length ? _t`<button class="btn small" id="asm-rot">סובב 90°</button><label class="asm-z">גובה<input type="range" id="asm-z" min="-50" max="150" step="1" value="${a.z}" aria-label="גובה החלקים מעל הבסיס (מ״מ)"></label>` : '')
@@ -2967,12 +3018,13 @@ async function loadView(path) {
       pe.onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); showPlate(a.base); }
+        if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); viewer.recAbort = true; showPlate(a.base); }
         else if (b.id === 'asm-play') {
           if (viewer.asmPlay) { viewer.stopAssembly(); setPlay('stop'); }
           else if (reduceMotion) { const nt = viewer.asmT >= 1 ? 0 : 1; viewer.setAssemblyT(nt); tick(nt, nt >= 1); if (nt < 1) setPlay('stop'); }
           else { viewer.playAssembly(tick); setPlay('run'); }
-        } else if (b.id === 'asm-swap') { a.swap = (a.swap + 1) % Math.max(1, plan.slots.length); redo(); }
+        } else if (b.id === 'asm-export') exportVideo(b);
+        else if (b.id === 'asm-swap') { a.swap = (a.swap + 1) % Math.max(1, plan.slots.length); redo(); }
         else if (b.id === 'asm-flip') { a.flip = !a.flip; redo(); }
         else if (b.id === 'asm-rot') { a.rot = (a.rot + 1) % 4; redo(); }
         else if (b.dataset.asm) {
