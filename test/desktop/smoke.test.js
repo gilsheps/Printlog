@@ -705,6 +705,13 @@ async function runCloud() {
       const after = (mockOut.match(/my\/tasks/g) || []).length;
       assert(after > before, 'no request to /my/tasks after refresh');
     });
+    // the phone dropped this note (the pull is the answer); the desktop keeps the toast
+    await check('cloud: refresh with nothing new shows the "no new prints" toast (desktop only)', async () => {
+      await win.evaluate(() => { window.__seen = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('toast')) window.__seen.push(n.textContent.trim()); }).observe(document.body, { childList: true, subtree: true }); });
+      await win.click('#rescan');
+      await win.waitForFunction(() => window.__seen.some((t) => t.includes('אין הדפסות חדשות ב-Bambu')), null, { timeout: 20000 });
+      return (await win.evaluate(() => window.__seen)).join(' | ');
+    });
     await check('cloud: no phone-only "Add files from the device" on the desktop', async () => {
       assert((await win.locator('[data-devfiles], #devicefiles-input').count()) === 0, 'phone-only device files button / input on the desktop');
     });
@@ -730,6 +737,93 @@ async function runCloud() {
     await h.close();
     try { mock.kill(); } catch { }
   }
+}
+
+/* =============================================================== run 3: no account, no printer: "Open a 3D file" on the start screen */
+// a binary STL: a tetrahedron with 20 mm legs
+function tetraSTL() {
+  const v = [[0, 0, 0], [20, 0, 0], [0, 20, 0], [0, 0, 20]];
+  const f = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+  const b = Buffer.alloc(84 + f.length * 50);
+  b.writeUInt32LE(f.length, 80);
+  f.forEach((tri, i) => { const o = 84 + i * 50 + 12; tri.forEach((vi, k) => v[vi].forEach((c, a) => b.writeFloatLE(c, o + k * 12 + a * 4))); });
+  return b;
+}
+const FRESH_OPTS = { lang: 'he', notify: false, autoUpdate: false, openAtLogin: false, closeToTray: false };
+// fresh profile (no library, no account) -> the start screen with its "Open a 3D file" button
+async function filesOnlyLaunch(name) {
+  const prof = profile(name, { options: FRESH_OPTS });
+  const h = await launch(name, prof);
+  await h.win.waitForLoadState('domcontentloaded');
+  await h.size(1360, 860);
+  await h.win.waitForSelector('#welcome [data-wfile]', { state: 'visible', timeout: 30000 });
+  return { h, prof };
+}
+async function expectFilesOnly3D(h, prof, re) {
+  const { win } = h;
+  await win.waitForSelector('#welcome', { state: 'detached', timeout: 15000 });
+  await win.waitForSelector('#modal #stage canvas', { timeout: 15000 });
+  await win.waitForSelector('#dims:not(.hidden)', { timeout: 20000 });
+  const dims = (await win.textContent('#dims')).trim();
+  assert(/20\.0/.test(dims), 'unexpected dims: ' + dims);
+  const info = (await win.textContent('#info')).trim();
+  assert(re.test(info), 'the 3D view shows another file: ' + info.slice(0, 80));
+  const c = JSON.parse(fs.readFileSync(path.join(prof.userData, 'config.json'), 'utf8'));
+  assert(!c.mode || c.mode === 'off', `config mode is "${c.mode}" after a files-only start (sync must stay off)`);
+  assert(c.library && c.libraryInternal, 'no internal library in config.json: ' + JSON.stringify({ library: c.library, libraryInternal: c.libraryInternal }));
+  assert(!(c.cloud && c.cloud.token), 'a cloud token after a files-only start');
+  return `${dims.split('·')[0].trim()} · mode ${c.mode || '(none)'}`;
+}
+async function runFilesOnly() {
+  const stl = path.join(TMP, 'desk_tetra.stl');
+  fs.writeFileSync(stl, tetraSTL());
+  let { h, prof } = await filesOnlyLaunch('files');
+  try {
+    await check('files only: the start screen has "Open a 3D file" next to the folder button', async () => {
+      await mustBeVisible(h.win, ['#welcome [data-wlogin]', '#welcome .w2-or', '#welcome [data-wfile]', '#welcome #pick']);
+      const t = (await h.win.textContent('#welcome [data-wfile]')).trim();
+      assert(/STL \/ 3MF/.test(t), 'button text: ' + t);
+      assert(!(await h.win.evaluate(() => !!(window.shelfNative && window.shelfNative.deviceFiles))), 'shelfNative.deviceFiles exists on the desktop');
+      await h.shot('16_files_only_welcome.png');
+      return t;
+    });
+    await check('files only: choosing an STL opens it in 3D, config mode stays off', async () => {
+      const [chooser] = await Promise.all([h.win.waitForEvent('filechooser', { timeout: 10000 }), h.win.click('#welcome [data-wfile]')]);
+      assert(chooser.isMultiple(), 'file chooser is not multiple');
+      await chooser.setFiles(stl);
+      const r = await expectFilesOnly3D(h, prof, /desk.tetra/i);
+      await h.shot('17_files_only_3d.png');
+      // the desktop header (refresh, theme, folder chip) is all there in the files-only library
+      await h.win.keyboard.press('Escape');
+      await h.win.waitForSelector('#modal #stage', { state: 'detached', timeout: 5000 });
+      await mustBeVisible(h.win, ['#rescan', '#theme', '#settings', '#side', '#grid .card[data-id]']);
+      return r;
+    });
+    await check('files only (choose): no pageerror, no main-process exception', async () => {
+      assert(!h.pageErrors.length, h.pageErrors.join(' | '));
+      const m = await h.mainExceptions(); assert(!m.length, m.join('\n'));
+    });
+  } finally { await h.close(); }
+
+  ({ h, prof } = await filesOnlyLaunch('files-drop'));
+  try {
+    await check('files only: dropping an STL on the start screen opens it in 3D, config mode stays off', async () => {
+      await h.win.evaluate((bytes) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array(bytes)], 'dropped_tetra.stl', { type: 'model/stl' }));
+        const root = document.querySelector('#root');
+        root.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        root.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      }, [...tetraSTL()]);
+      const r = await expectFilesOnly3D(h, prof, /dropped.tetra/i);
+      await h.shot('18_files_only_drop.png');
+      return r;
+    });
+    await check('files only (drop): no pageerror, no main-process exception', async () => {
+      assert(!h.pageErrors.length, h.pageErrors.join(' | '));
+      const m = await h.mainExceptions(); assert(!m.length, m.join('\n'));
+    });
+  } finally { await h.close(); }
 }
 
 /* =============================================================== main */
@@ -765,6 +859,8 @@ async function takeLock() {
   await runLan(cred);
   console.log('--- run 2: cloud mode (fake Bambu Cloud)');
   await runCloud();
+  console.log('--- run 3: no account, no printer (open a 3D file from the start screen)');
+  await runFilesOnly();
 })()
   .catch((e) => { results.push({ name: 'harness', ok: false, err: e }); console.log('FAIL  harness: ' + ((e && e.stack) || e)); })
   .finally(async () => {

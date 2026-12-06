@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { test, expect, rect, viewport, inside, overlap, shot, openPrinterScreen } = require('./support/fixtures');
+const { test, expect, rect, viewport, inside, overlap, shot, openPrinterScreen, goView, openDrawer, EN } = require('./support/fixtures');
 
 test.use({ viewport: { width: 390, height: 844 } });
 test.beforeEach(async ({}, testInfo) => {
@@ -144,4 +144,171 @@ test('phone header in English: search placeholder and button titles are English'
   const got = await app.evaluate(() => ({ q: document.querySelector('#q').placeholder, settings: document.querySelector('#settings').title }));
   expect(got.q, 'search placeholder').toBe('Search by name, tag, note, designer…');
   expect(got.settings, '#settings title').toBe('Settings');
+});
+
+// these walk several screens (and the 3D view): more time under a full parallel run
+test.describe.configure({ timeout: 60000 });
+
+// ---- Back remembers screens: the drawer (views, tags, folders, sources) and "go to inbox" push the screen
+// that was showing; with nothing open, Back returns to it, then the one before, and at the start the app leaves.
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' };
+async function routeMakerWorld(page) { // "My MakerWorld models" answered locally (as in makerworld.spec.js)
+  await page.route('https://api.bambulab.com/**', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const u = new URL(req.url());
+    if (u.pathname === '/v1/design-user-service/my/preference') return route.fulfill({ status: 200, headers: CORS, json: { uid: 4242 } });
+    if (/^\/v1\/design-service\/published\/\d+\/design$/.test(u.pathname)) return route.fulfill({ status: 200, headers: CORS, json: { total: 1, hits: +u.searchParams.get('offset') ? [] : [{ id: 901, title: 'QR Codes Base', slug: 'qr', coverUrl: '', likeCount: 1, downloadCount: 1, printCount: 1, publishTime: '2026-10-01T10:00:00Z' }] } });
+    return route.fulfill({ status: 404, headers: CORS, json: {} });
+  });
+}
+const activeView = (page) => page.evaluate(() => { const a = document.querySelector('aside.side .nav-item.active[data-nav="view"]'); return a ? a.dataset.val : null; });
+
+test('Back: start view -> mine -> fail, Back returns through mine to the start view, then false', async ({ app, page }, testInfo) => {
+  await routeMakerWorld(page);
+  const start = await activeView(app);
+  expect(start, 'a start view is active').toBeTruthy();
+  test.skip(start === 'mine' || start === 'fail', 'start view is one of the steps');
+  await goView(app, 'mine');
+  await goView(app, 'fail');
+  expect(await activeView(app)).toBe('fail');
+  expect(await back(app)).toBe(true);
+  await expect.poll(() => activeView(app)).toBe('mine');
+  await expect(app.locator('#grid .card.mw').first()).toBeVisible();
+  await shot(app, testInfo, 'back-screens-mine');
+  expect(await back(app)).toBe(true);
+  await expect.poll(() => activeView(app)).toBe(start);
+  await expect(app.locator('#grid .card, #grid .it, #grid .row').first()).toBeVisible();
+  expect(await back(app), 'at the start screen Back leaves the app').toBe(false);
+  // the view Back landed on is the one saved for the next start ("last")
+  expect(await app.evaluate(() => document.querySelector('aside.side .nav-item.active[data-nav="view"]').dataset.val)).toBe(start);
+});
+
+test('Back: the same screen chosen twice is one step back', async ({ app }) => {
+  const start = await activeView(app);
+  test.skip(start === 'fail', 'start view is fail');
+  await goView(app, 'fail');
+  await goView(app, 'fail');
+  expect(await back(app)).toBe(true);
+  await expect.poll(() => activeView(app)).toBe(start);
+  expect(await back(app)).toBe(false);
+});
+
+test('Back: what is open closes before the screen goes back (drawer, search, dialog)', async ({ app }) => {
+  const start = await activeView(app);
+  test.skip(start === 'all', 'start view is all');
+  // "All files": has the "Phone stand" model for the 3D view step (its first listing can be slow under load)
+  await openDrawer(app);
+  await app.locator('.nav-item[data-val="all"]').click();
+  await expect(app.locator('#app.side-open')).toHaveCount(0);
+  await expect(app.locator('#grid .card', { hasText: 'Phone stand' }).first()).toBeVisible({ timeout: 20000 });
+  // drawer open on top of a remembered screen: Back closes the drawer only
+  await app.locator('header.top .logo').click();
+  await expect(app.locator('#app.side-open')).toHaveCount(1);
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('#app.side-open')).toHaveCount(0);
+  expect(await activeView(app)).toBe('all');
+  // search text: cleared first, the screen stays
+  await app.locator('#q').fill('Phone');
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('#q')).toHaveValue('');
+  expect(await activeView(app)).toBe('all');
+  // a dialog: closed first, the screen stays
+  await app.locator('#settings').click();
+  await expect(app.locator('.box.settings')).toBeVisible();
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('.dialog')).toHaveCount(0);
+  expect(await activeView(app)).toBe('all');
+  // the 3D view: closed first, the screen stays
+  await openModel(app);
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('.stage')).toHaveCount(0);
+  expect(await activeView(app)).toBe('all');
+  // now nothing is open: the screen goes back
+  expect(await back(app)).toBe(true);
+  await expect.poll(() => activeView(app)).toBe(start);
+  expect(await back(app)).toBe(false);
+});
+
+test('Back: a source or tag from the drawer, then Back returns to the screen before it', async ({ app }, testInfo) => {
+  await openDrawer(app);
+  const item = app.locator('aside.side .nav-item[data-nav="src"], aside.side .nav-item[data-nav="tag"], aside.side .nav-item[data-nav="folder"]').first();
+  if (!(await item.count())) { test.skip(true, 'no source / tag / folder entries in the drawer with the mock data'); }
+  const kind = await item.getAttribute('data-nav'), val = await item.getAttribute('data-val');
+  const startV = await activeView(app);
+  const before = await app.evaluate(() => ({ title: document.querySelector('#toolbar') && document.querySelector('#toolbar').textContent }));
+  await item.click();
+  await expect(app.locator(`aside.side .nav-item.active[data-nav="${kind}"][data-val="${val}"]`)).toBeAttached();
+  await shot(app, testInfo, `back-from-${kind}`);
+  expect(await back(app)).toBe(true);
+  await expect(app.locator(`aside.side .nav-item.active[data-nav="${kind}"]`)).toHaveCount(0);
+  await expect.poll(() => activeView(app)).toBe(startV);
+  expect(await app.evaluate(() => document.querySelector('#toolbar').textContent)).toBe(before.title);
+  expect(await back(app)).toBe(false);
+});
+
+test('Back: "go to inbox" from Settings, then Back returns to the screen before it', async ({ app, lang }) => {
+  const start = await activeView(app);
+  await app.locator('#settings').click();
+  await expect(app.locator('.box.settings')).toBeVisible();
+  const link = app.locator('.box.settings [data-goinbox]');
+  if (!(await link.count())) { test.skip(true, 'no unmatched prints with the mock data, so Settings shows no inbox link'); }
+  await link.click();
+  await expect(app.locator('.dialog')).toHaveCount(0);
+  await expect.poll(() => app.evaluate(() => document.querySelector('#toolbar').textContent)).toContain(lang === 'he' ? 'הדפסות לא משויכות' : EN['הדפסות לא משויכות']);
+  expect(await back(app)).toBe(true);
+  await expect.poll(() => activeView(app)).toBe(start);
+  expect(await back(app)).toBe(false);
+});
+
+// ---- Assemble mode in the 3D view: Back turns it off first, the next Back closes the view.
+// The "Phone stand" 3MF is swapped for the 3-plate assembly file used by assemble.spec.js.
+test('Back: Assemble on -> turns it off (plates again), the next Back closes the 3D view', async ({ app }, testInfo) => {
+  const { make3MF, boxMesh } = require('../unit/synth3mf.js');
+  const a = (16 * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const stand = (id, y) => ({ id, plate: 3, at: [128, y, 0], parts: [
+    { mesh: boxMesh(100, 20, 20, -50, -10, 0), subtype: 'normal_part', name: 'bar' },
+    { mesh: boxMesh(1, 1, 1, -0.5, -0.5, -0.5), subtype: 'negative_part', name: 'Generic-Cube', transform: [120, 0, 0, 0, 4 * c, -4 * s, 0, 20 * s, 20 * c, 0, 0, 15] },
+  ] });
+  const plaque = (id, plate, x) => ({ id, plate, at: [x, 128, 0], parts: [{ mesh: boxMesh(80, 60, 3, -40, -30, 0), name: 'backing' }] });
+  const FILE = Buffer.from(make3MF([plaque(10, 1, 128), plaque(11, 2, 435), stand(1, -307 + 80), stand(2, -307 + 170)]));
+  await app.route('**/files/phone_stand.3mf', (route) => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: FILE }));
+  await app.locator('#grid .card', { hasText: 'Phone stand' }).first().click();
+  await expect(app.locator('#plates #asm-on')).toBeVisible({ timeout: 15000 });
+  await app.locator('#plates #asm-on').click();
+  await expect(app.locator('#plates.asm')).toBeVisible();
+  await expect(app.locator('#asm-on')).toHaveAttribute('aria-pressed', 'true');
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('.stage')).toBeVisible();
+  await expect(app.locator('#plates.asm')).toHaveCount(0);
+  await expect(app.locator('#plates #asm-on')).toHaveAttribute('aria-pressed', 'false');
+  await expect(app.locator('#plates [data-plate="1"]')).toBeVisible();
+  await shot(app, testInfo, 'back-assemble-off');
+  expect(await back(app)).toBe(true);
+  await expect(app.locator('.stage')).toHaveCount(0);
+  expect(await back(app)).toBe(false);
+});
+
+// ---- the welcome screen's sign-in code step: Back returns to e-mail + password (signed out)
+test.describe('signed out', () => {
+  test.beforeEach(async ({ context, lang }) => {
+    await context.addInitScript((l) => { if (!sessionStorage.getItem('ui-seeded')) { sessionStorage.setItem('ui-seeded', '1'); localStorage.clear(); localStorage.setItem('printlog-cfg', JSON.stringify({ options: { lang: l } })); } }, lang);
+  });
+  test('Back: welcome code step -> back to e-mail + password, then false', async ({ page }, testInfo) => {
+    const { BASE } = require('./support/env');
+    await page.goto(BASE + '/');
+    await page.locator('#wemail').fill('tester@example.com');
+    await page.locator('[data-wcode]').click();
+    await expect(page.locator('#wcode')).toBeVisible();
+    await expect(page.locator('#welcome [data-wback]')).toBeVisible();
+    // MainActivity calls window.printlogBack(); missing = Back leaves the app from the code step
+    expect(await page.evaluate(() => typeof window.printlogBack), 'window.printlogBack is not set on the welcome screen (src/app.js sets it in renderShell only)').toBe('function');
+    expect(await back(page)).toBe(true);
+    await expect(page.locator('#wcode')).toHaveCount(0);
+    await expect(page.locator('#wemail')).toBeVisible();
+    await expect(page.locator('#wpass')).toBeVisible();
+    await expect(page.locator('#wemail')).toHaveValue('tester@example.com');
+    await shot(page, testInfo, 'back-welcome-login');
+    expect(await back(page), 'the e-mail step: Back leaves the app').toBe(false);
+  });
 });

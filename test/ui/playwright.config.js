@@ -23,7 +23,7 @@ module.exports = defineConfig({
   testDir: __dirname,
   testMatch: '*.spec.js',
   globalSetup: require.resolve('./global-setup.js'),
-  outputDir: require('path').join(__dirname, '.out', 'results'),
+  outputDir: require('path').join(require('./support/env').OUT, 'results'),
   fullyParallel: true,
   workers: process.env.CI ? 2 : '50%',
   timeout: 30000,
