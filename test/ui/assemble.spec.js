@@ -14,10 +14,17 @@ const stand = (id, y) => ({ id, plate: 3, at: [128, y, 0], parts: [
 const plaque = (id, plate, x) => ({ id, plate, at: [x, 128, 0], parts: [{ mesh: boxMesh(80, 60, 3, -40, -30, 0), name: 'backing' }] });
 const FILE = Buffer.from(make3MF([plaque(10, 1, 128), plaque(11, 2, 435), stand(1, -307 + 80), stand(2, -307 + 170)]));
 
+// every test here draws 3D in the headless browser's software renderer: give them room
+test.describe.configure({ timeout: 90000 });
+
+// the export tests record a short, small clip through the same code (window.__asmVideoTest): the full 9 s
+// 1280x720 one takes minutes in the headless browser's software renderer
+const shortVideo = (page) => page.evaluate(() => { window.__asmVideoTest = { width: 320, height: 180, hold: 300, dur: 1500, end: 500 }; });
+
 async function openAssembly(page) {
   await page.route('**/files/phone_stand.3mf', (route) => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: FILE }));
   await page.locator('#grid .card', { hasText: 'Phone stand' }).first().click();
-  await expect(page.locator('#plates #asm-on')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#plates #asm-on')).toBeVisible({ timeout: 30000 }); // headless 3D is software-drawn: slow
   await page.locator('#plates #asm-on').click();
   await expect(page.locator('#plates.asm')).toBeVisible();
 }
@@ -99,12 +106,13 @@ test('a11y: assembly controls have accessible names', async ({ app }) => {
 });
 
 test('assemble: Export makes a playable video of the assembly (MP4 or WebM)', async ({ app }, testInfo) => {
-  test.setTimeout(150000);
+  test.setTimeout(180000);
   await openAssembly(app);
   const exp = app.locator('#asm-export');
   await expect(exp).toBeVisible();
   await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 30000 }); // the opening animation is over
-  const dl = app.waitForEvent('download', { timeout: 60000 });
+  await shortVideo(app);
+  const dl = app.waitForEvent('download', { timeout: 90000 });
   await exp.click();
   await expect(exp).toBeDisabled({ timeout: 15000 }); // while it records, the controls wait
   const d = await dl;
@@ -114,7 +122,7 @@ test('assemble: Export makes a playable video of the assembly (MP4 or WebM)', as
   const head = require('fs').readFileSync(file).subarray(0, 12);
   // MP4 has "ftyp" at byte 4, WebM starts with the EBML magic 1A 45 DF A3
   expect(head.subarray(4, 8).toString('latin1') === 'ftyp' || head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])), `a real video file (${head.toString('hex')})`).toBe(true);
-  expect(require('fs').statSync(file).size, 'more than a header').toBeGreaterThan(4000); // a loaded machine drops frames: small but whole
+  expect(require('fs').statSync(file).size, 'more than a header').toBeGreaterThan(2000); // a short 320x180 clip: small but whole
   await expect(exp).toBeEnabled({ timeout: 10000 });
   await expect(app.locator('#asm-t')).toHaveValue('1000'); // back to assembled
 });
@@ -137,7 +145,7 @@ test('assemble on a phone: the controls sit under the 3D view, not over it', asy
 });
 
 test('assemble: closing the 3D view while it records stops the recording quietly', async ({ app }) => {
-  test.setTimeout(90000);
+  test.setTimeout(180000);
   await openAssembly(app);
   await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 30000 });
   // a video saved BEFORE the close is right (a starved page can finish the clock-driven recording before
@@ -147,11 +155,12 @@ test('assemble: closing the 3D view while it records stops the recording quietly
     HTMLAnchorElement.prototype.click = function () { if (this.download) window.__savedAt ??= performance.now(); return c.call(this); };
     document.addEventListener('click', (e) => { if (e.target.closest('#close')) window.__closedAt ??= performance.now(); }, true);
   });
+  await app.evaluate(() => { window.__asmVideoTest = { width: 320, height: 180 }; }); // small, full length: still recording at the close
   await app.locator('#asm-export').click();
   await expect(app.locator('#asm-export')).toBeDisabled({ timeout: 15000 });
   await app.locator('#close').click();
   await expect(app.locator('#modal')).toBeHidden();
-  await app.waitForTimeout(10000); // longer than the whole recording
+  await app.waitForTimeout(12000); // longer than the whole recording (9 s)
   const { savedAt, closedAt } = await app.evaluate(() => ({ savedAt: window.__savedAt, closedAt: window.__closedAt }));
   expect(closedAt, 'the close was clicked').toBeTruthy();
   test.skip(savedAt != null && savedAt < closedAt, 'the recording finished before the close landed (machine overloaded)');

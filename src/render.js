@@ -47,6 +47,35 @@ function frameCamera(camera, radius, height, dir = new THREE.Vector3(1, 0.8, 1.1
   return target;
 }
 
+// Where a camera looking along dir must stand so box fills about `fill` of the picture (both ways, for
+// the camera's aspect), centred on the box's projection: { target, dist }. A few rounds of
+// project -> re-centre -> scale; perspective makes one round slightly off.
+export function fitBox(camera, box, dir = new THREE.Vector3(1, 0.8, 1.15), fill = 0.8) {
+  const d = dir.clone().normalize();
+  const target = box.getCenter(new THREE.Vector3());
+  let dist = Math.max(1, box.getSize(new THREE.Vector3()).length()) * 1.2;
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+  const tan = Math.tan((camera.fov * Math.PI) / 360);
+  const p = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+  for (let k = 0; k < 6; k++) {
+    camera.position.copy(target).addScaledVector(d, dist);
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const c of corners) {
+      p.copy(c).applyMatrix4(camera.matrixWorldInverse); // camera space: looks down -z
+      const z = Math.max(1e-6, -p.z);
+      const x = p.x / (z * tan * camera.aspect), y = p.y / (z * tan);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    right.setFromMatrixColumn(camera.matrixWorld, 0);
+    up.setFromMatrixColumn(camera.matrixWorld, 1);
+    target.addScaledVector(right, ((x0 + x1) / 2) * dist * tan * camera.aspect).addScaledVector(up, ((y0 + y1) / 2) * dist * tan);
+    dist *= Math.max((x1 - x0) / 2, (y1 - y0) / 2) / fill;
+  }
+  return { target, dist };
+}
+
 // Bambu Studio lays plates out in a grid: columns = ceil-ish sqrt(n), gap = 1/5 of the bed
 export function bedLayout(parts, plateCount, bedW = 256, bedD = 256) {
   const n = Math.max(plateCount || 1, ...parts.map((p) => p.plate || 1));
@@ -223,6 +252,7 @@ export class Viewer {
     if (this.group) { this.scene.remove(this.group); disposeGroup(this.group); }
     this.group = null;
     this.asm = null;
+    this.asmObjs = null;
     this.asmPlay = null;
   }
   // Assembly: the base plate on its bed, every other chosen plate on its own bed behind it, each
@@ -250,6 +280,7 @@ export class Viewer {
     });
     objs.rotation.x = -Math.PI / 2;
     group.add(beds, objs);
+    this.asmObjs = objs;
     // frame the beds and the whole assembly
     this.setAssemblyT(1);
     group.updateMatrixWorld(true);
@@ -290,7 +321,7 @@ export class Viewer {
   // Records the assembly once, start to end, as a video: its own fixed-size renderer and camera, so the
   // video has no buttons and doesn't depend on the window. Resolves { blob, mime, ext }.
   // onProgress(0..1). MP4 where the engine records it (Chromium 126+), else WebM.
-  async recordAssembly({ width = 1280, height = 720, fps = 30, dur = 4200, hold = 700, onProgress } = {}) {
+  async recordAssembly({ width = 1280, height = 720, fps = 30, hold = 1000, dur = 6000, end = 2000, orbit = -25, onProgress } = {}) {
     if (!this.asm || typeof MediaRecorder === 'undefined') throw new Error('no-recorder');
     const mime = pickVideoMime();
     if (!mime) throw new Error('no-recorder');
@@ -316,30 +347,53 @@ export class Viewer {
     // off screen but in the document: some engines only capture a canvas that is attached
     canvas.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + width + 'px;height:' + height + 'px;pointer-events:none';
     document.body.appendChild(canvas);
+    // the camera opens on the parts where they start (not the empty beds) and glides in to a close,
+    // centred shot of the assembled model as it comes together
     const cam = new THREE.PerspectiveCamera(this.camera.fov, width / height, 0.1, 10000);
-    const target = frameCamera(cam, this.radius, this.height);
-    cam.lookAt(target);
+    const objs = this.asmObjs, dir = new THREE.Vector3(1, 0.8, 1.15).normalize();
+    const boxAt = (ts) => { const b = new THREE.Box3(); for (const tt of ts) { this.setAssemblyT(tt); objs.updateMatrixWorld(true); b.union(new THREE.Box3().setFromObject(objs)); } return b; };
+    const wide = fitBox(cam, boxAt([0, 0.25, 0.5]), dir, 0.82), close = fitBox(cam, boxAt([1]), dir, 0.72);
+    const pos = new THREE.Vector3(), aim = new THREE.Vector3();
+    const ease = (x) => x * x * (3 - 2 * x);
+    const axis = new THREE.Vector3(0, 1, 0), turned = new THREE.Vector3();
+    // t: the assembly (0..1); o: the slow orbit around the finished model at the end (0..1). Negative
+    // orbit swings toward the plate's front (Bambu's -y), so flat parts turn their face, not their edge
+    const place = (t, o) => {
+      const e = ease(t);
+      aim.lerpVectors(wide.target, close.target, e);
+      const dist = wide.dist + (close.dist - wide.dist) * e;
+      turned.copy(dir).applyAxisAngle(axis, (ease(o) * orbit * Math.PI) / 180);
+      cam.position.copy(aim).addScaledVector(turned, dist);
+      cam.near = dist / 100; cam.far = dist * 100;
+      cam.updateProjectionMatrix();
+      cam.lookAt(aim);
+    };
     const chunks = [];
-    const total = hold + dur + hold * 1.5, step = 1000 / fps;
+    const total = hold + dur + end, step = 1000 / fps;
     let stream = null;
     try {
-      stream = canvas.captureStream(fps);
+      // frame by frame, each frame handed to the recorder (requestFrame): a slow phone takes longer to
+      // record but loses no frame, so the clip keeps its full length (also after WhatsApp re-encodes it)
+      const exact = typeof CanvasCaptureMediaStreamTrack !== 'undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
+      stream = canvas.captureStream(exact ? 0 : fps); // no requestFrame: the engine samples the canvas itself
+      const track = stream.getVideoTracks()[0];
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 });
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       const stopped = new Promise((res) => { rec.onstop = res; });
       rec.start(250);
-      // driven by the clock, not a frame count: the recorder stamps frames by the clock, so a slow device
-      // drops frames but the video keeps its speed and the recording ends on time
+      const frames = Math.round((total / 1000) * fps);
       const t0 = performance.now();
-      for (let ms = 0; ; ms = performance.now() - t0) {
-        const t = Math.max(0, Math.min(1, (ms - hold) / dur));
+      for (let f = 0; f <= frames; f++) {
         if (this.recAbort) { rec.stop(); await stopped; throw new Error('aborted'); }
-        this.setAssemblyT(t);
+        const ms = f * step;
+        this.setAssemblyT(Math.max(0, Math.min(1, (ms - hold) / dur)));
+        place(Math.max(0, Math.min(1, (ms - hold) / dur)), Math.max(0, Math.min(1, (ms - hold - dur) / end)));
         r.render(this.scene, cam);
-        if (onProgress) onProgress(Math.min(1, ms / total));
-        if (ms >= total) break;
-        const wait = step - ((performance.now() - t0) % step);
-        await new Promise((res) => setTimeout(res, wait));
+        if (exact) track.requestFrame();
+        if (onProgress) onProgress(f / frames);
+        // keep to real time where the device can (the recorder stamps frames by the clock)
+        const wait = t0 + (f + 1) * step - performance.now();
+        await new Promise((res) => setTimeout(res, Math.max(0, wait)));
       }
       rec.stop();
       await stopped;

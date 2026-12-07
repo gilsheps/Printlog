@@ -2950,7 +2950,7 @@ async function loadView(path) {
       pe.classList.add('busy');
       viewer.stopAssembly();
       try {
-        const { blob, ext } = await v.recordAssembly({ onProgress: (p) => { label.textContent = _t`מקליט ${Math.round(p * 100)}%`; } });
+        const { blob, ext } = await v.recordAssembly({ ...(window.__asmVideoTest || {}), onProgress: (p) => { label.textContent = _t`מקליט ${Math.round(p * 100)}%`; } });
         const name = `${String(path).split('/').pop().replace(/\.(gcode\.)?3mf$/i, '')} - ${_t('הרכבה')}`;
         const bytes = new Uint8Array(await blob.arrayBuffer());
         if (gone()) return; // checked after the last await: nothing is saved for a view that was closed
