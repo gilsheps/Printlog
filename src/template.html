@@ -605,13 +605,17 @@ details.setup summary{cursor:pointer;font-weight:600;margin:6px 0}
   /* plate buttons: one row that scrolls sideways, above Wireframe/Center, so they don't cover the model */
   .stage .plates{bottom:56px;right:14px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .stage .plates::-webkit-scrollbar{display:none}
-  .stage .plates .btn{flex:none;max-width:62vw}
+  .stage .plates .btn{flex:none;max-width:48vw}
   /* assembly: each row scrolls sideways on its own */
   .stage .plates.asm{overflow:visible}
   .stage .plates .prow{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .stage .plates .prow::-webkit-scrollbar{display:none}
   .stage .plates .prow>*{flex:none}
   .stage .plates .asm-ctl input[type=range]{flex:1 0 110px}
+  /* more buttons out of sight: that side fades out (classes set by scrollHints) */
+  .stage .plates.fl,.stage .plates .prow.fl{-webkit-mask-image:linear-gradient(to right,transparent,#000 44px);mask-image:linear-gradient(to right,transparent,#000 44px)}
+  .stage .plates.fr,.stage .plates .prow.fr{-webkit-mask-image:linear-gradient(to left,transparent,#000 44px);mask-image:linear-gradient(to left,transparent,#000 44px)}
+  .stage .plates.fl.fr,.stage .plates .prow.fl.fr{-webkit-mask-image:linear-gradient(to right,transparent,#000 44px,#000 calc(100% - 44px),transparent);mask-image:linear-gradient(to right,transparent,#000 44px,#000 calc(100% - 44px),transparent)}
 }
 .card .sub.design{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* statistics + cost view (src/stats.js) */
