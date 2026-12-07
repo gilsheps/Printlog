@@ -134,6 +134,13 @@ function addBed(group, b, { major, minor, fill, opacity = 1 }, all) {
 }
 
 // the first video type this engine can record: MP4 (plays everywhere, WhatsApp included) before WebM
+// How long the assembly video runs, from how many parts move: about 2 s of assembly per moving part,
+// a 1 s look at the layout first and a 2 s turn around the result after; 6 s at least, 30 s at most.
+export function videoTiming(moving, { perPart = 2000, hold = 1000, end = 2000, min = 6000, max = 30000 } = {}) {
+  const dur = Math.min(max - hold - end, Math.max(min - hold - end, Math.max(1, moving | 0) * perPart));
+  return { hold, dur, end, total: hold + dur + end };
+}
+
 export const VIDEO_TYPES = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
 export function pickVideoMime(ok = (t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) {
   return VIDEO_TYPES.find((t) => ok(t)) || '';
@@ -321,7 +328,7 @@ export class Viewer {
   // Records the assembly once, start to end, as a video: its own fixed-size renderer and camera, so the
   // video has no buttons and doesn't depend on the window. Resolves { blob, mime, ext }.
   // onProgress(0..1). MP4 where the engine records it (Chromium 126+), else WebM.
-  async recordAssembly({ width = 1280, height = 720, fps = 30, hold = 1000, dur = 6000, end = 2000, orbit = -25, onProgress } = {}) {
+  async recordAssembly({ width = 1280, height = 720, fps = 30, orbit = -25, onProgress, ...timing } = {}) {
     if (!this.asm || typeof MediaRecorder === 'undefined') throw new Error('no-recorder');
     const mime = pickVideoMime();
     if (!mime) throw new Error('no-recorder');
@@ -369,6 +376,8 @@ export class Viewer {
       cam.lookAt(aim);
     };
     const chunks = [];
+    // the length follows the number of moving parts (videoTiming); tests may pass hold/dur/end
+    const { hold, dur, end } = { ...videoTiming(this.asm.length), ...timing };
     const total = hold + dur + end, step = 1000 / fps;
     let stream = null;
     try {
