@@ -2952,8 +2952,8 @@ async function loadView(path) {
       try {
         const { blob, ext } = await v.recordAssembly({ onProgress: (p) => { label.textContent = _t`מקליט ${Math.round(p * 100)}%`; } });
         const name = `${String(path).split('/').pop().replace(/\.(gcode\.)?3mf$/i, '')} - ${_t('הרכבה')}`;
-        if (gone()) return;
         const bytes = new Uint8Array(await blob.arrayBuffer());
+        if (gone()) return; // checked after the last await: nothing is saved for a view that was closed
         let r;
         if (native && native.saveVideo) r = await native.saveVideo(name, bytes, ext);
         else { // a plain browser: download it
