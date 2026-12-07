@@ -2759,6 +2759,28 @@ function placePlates(asm) {
   else if (!below && pe.parentElement !== stage) stage.insertBefore(pe, stage.querySelector('.tools'));
 }
 if (phoneWidth.addEventListener) phoneWidth.addEventListener('change', () => { const pe = $('#plates'); if (pe) placePlates(pe.classList.contains('asm')); });
+// A row of buttons that scrolls sideways (plates on a phone): fade the side that has more buttons
+// out of sight (classes fl / fr, by screen side so it works in RTL and LTR), and bring the chosen one into view.
+function scrollHints(pe) {
+  if (!pe) return;
+  const mark = (row) => {
+    const kids = row.children, r = row.getBoundingClientRect();
+    if (!kids.length || row.scrollWidth <= row.clientWidth + 1) { row.classList.remove('fl', 'fr'); return; }
+    let lo = Infinity, hi = -Infinity;
+    for (const k of kids) { const b = k.getBoundingClientRect(); if (b.width) { lo = Math.min(lo, b.left); hi = Math.max(hi, b.right); } }
+    row.classList.toggle('fl', lo < r.left - 1);
+    row.classList.toggle('fr', hi > r.right + 1);
+  };
+  const all = () => { mark(pe); pe.querySelectorAll('.prow').forEach(mark); };
+  if (!pe._hints) {
+    pe._hints = true;
+    pe.addEventListener('scroll', (e) => mark(e.target), { capture: true, passive: true });
+    window.addEventListener('resize', () => scrollHints($('#plates')), { passive: true });
+  }
+  const on = pe.querySelector(':scope > .btn.on');
+  if (on && pe.scrollWidth > pe.clientWidth + 1) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  requestAnimationFrame(all);
+}
 let viewer = null;
 function openModal(id) {
   S.open = id;
@@ -2911,6 +2933,7 @@ async function loadView(path) {
         else if (e.target.closest('#asm-on')) { A().on = true; lib.save(); showAsm(reduceMotion ? 1 : 0, !reduceMotion); }
       };
       pe.oninput = pe.onchange = null;
+      scrollHints(pe);
       return dims;
     };
 
@@ -3010,6 +3033,7 @@ async function loadView(path) {
         + _t`<label class="asm-base">בסיס<select id="asm-base" aria-label="פלטת הבסיס">${plates.map((p) => `<option value="${p.id}"${p.id === a.base ? ' selected' : ''}>${esc(plateName(p.id))}</option>`).join('')}</select></label>`
         + plates.filter((p) => p.id !== a.base).map((p) => { const on = ids.includes(p.id); return `<button class="btn small ${on ? 'on' : ''}" data-asm="${p.id}" aria-pressed="${on}" title="${esc(p.name || '')}">${esc(plateName(p.id))}</button>`; }).join('')
         + `</div>`;
+      scrollHints(pe);
       const setPlay = (st) => { const b = $('#asm-play span'); if (b) b.textContent = st === 'run' ? _t('עצור') : st === 'end' ? _t('מההתחלה') : _t('הרכב'); };
       const tick = (tt, finished) => { const r = $('#asm-t'); if (r) r.value = Math.round(tt * 1000); if (finished) setPlay('end'); };
       const redo = () => { lib.save(); showAsm(1); };
