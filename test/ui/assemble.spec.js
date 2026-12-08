@@ -198,3 +198,32 @@ test('assemble: closing the 3D view while it records stops the recording quietly
   expect(savedAt, 'no video saved after the view was closed').toBeUndefined();
   await expect(app.getByText(/לא הצלחנו לייצא את הסרטון|Couldn't export the video/)).toHaveCount(0);
 });
+
+// The file's own assembly (Bambu's Assembly view, kept after a cut, a split or a STEP import): a robot on
+// 3 plates, 5 parts. No slots needed: every part goes where the file puts it.
+const robotPart = (id, plate, at, asm, w, d, h) => ({ id, plate, at, asm, parts: [{ mesh: boxMesh(w, d, h, -w / 2, -d / 2, 0), name: 'p' + id }] });
+const ROBOT = [
+  robotPart(1, 1, [128, 128, 0], [0, 0, 0], 40, 30, 60), robotPart(2, 2, [435, 128, 0], [0, 0, 60], 30, 30, 30),
+  robotPart(3, 3, [100, -180, 0], [-25, 0, 5], 10, 10, 50), robotPart(4, 3, [150, -180, 0], [25, 0, 5], 10, 10, 50),
+  robotPart(5, 2, [480, 128, 0], [0, 0, 90], 6, 6, 10),
+];
+test('assemble: the file holds the assembly (a robot on 3 plates) -> all parts go into place', async ({ app }, testInfo) => {
+  await openWith(app, Buffer.from(make3MF(ROBOT)));
+  await app.locator('#plates #asm-on').click();
+  await expect(app.locator('#plates.asm')).toBeVisible();
+  await expect(status(app)).toHaveText(/5\D+3/); // 5 parts from 3 plates
+  await expect(app.locator('#asm-base')).toHaveCount(0); // nothing to pick: the file says where each part goes
+  await expect(app.locator('[data-asm]')).toHaveCount(0);
+  await shot(app, testInfo, 'assemble-robot');
+  await app.locator('#asm-t').fill('0');
+  await app.locator('#asm-play').click();
+  await expect(app.locator('#asm-t')).toHaveValue('1000');
+  // back to the plates, and the button is there again
+  await app.locator('#plates #asm-on').click();
+  await expect(app.locator('#plates [data-plate="1"]')).toBeVisible();
+});
+test('assemble: Assembly-view data that is only where parts were laid out -> no Assemble button', async ({ app }) => {
+  await openWith(app, Buffer.from(make3MF(ROBOT.map((o, k) => ({ ...o, asm: [k * 60, 0, 0] })))));
+  await expect(app.locator('#plates [data-plate="3"]')).toBeVisible();
+  await expect(app.locator('#asm-on')).toHaveCount(0);
+});

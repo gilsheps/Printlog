@@ -5,7 +5,7 @@
 // (a slot cutter, see parse.js meta.cutters) that the part fits: the part's edge is no longer than
 // the slot, and the band of the part that goes into the slot is no thicker than the slot is wide.
 // Without a slot, parts are stacked centred on top of the base.
-import { Matrix4, Vector3, Quaternion } from 'three';
+import { Matrix4, Vector3, Quaternion, Box3 } from 'three';
 
 const V = (a) => new Vector3(a[0], a[1], a[2]);
 export const HOVER = 60; // mm above the slot (or the stack) before the part goes down
@@ -206,4 +206,28 @@ export function startShifts(baseRect, rects, gap = 0.15) {
   const y = baseRect.y + baseRect.d + baseRect.d * gap;
   const cx = baseRect.x + baseRect.w / 2;
   return rects.map((r, i) => [cx + (i - (rects.length - 1) / 2) * w - (r.x + r.w / 2), y - r.y]);
+}
+
+// The file's own assembly (parse.js meta.assembly: per object its plate, printed box and delta, the move
+// from where it is printed to where it is in the assembly). The biggest part stays where it is printed;
+// every other part's end pose is relative to it. hover: the same pose pushed away from the middle of the
+// assembly (a spread-out view the part comes in from). Returns { anchor, movers: [{ id, plate, box, end, hover }] }.
+export function dataPlan(objects, spread = 0.6) {
+  const objs = objects.map((o) => ({ id: o.id, plate: o.plate, delta: new Matrix4().fromArray(o.delta), box: { min: o.box.slice(0, 3), max: o.box.slice(3) } }));
+  const vol = (o) => (o.box.max[0] - o.box.min[0]) * (o.box.max[1] - o.box.min[1]) * (o.box.max[2] - o.box.min[2]);
+  const anchor = objs.reduce((m, o) => (vol(o) > vol(m) ? o : m));
+  const toAnchor = anchor.delta.clone().invert();
+  const box3 = (b) => new Box3(new Vector3(...b.min), new Vector3(...b.max));
+  const movers = objs.filter((o) => o !== anchor).map((o) => ({ id: o.id, plate: o.plate, box: o.box, end: toAnchor.clone().multiply(o.delta) }));
+  const ends = movers.map((m) => box3(m.box).applyMatrix4(m.end));
+  const whole = ends.reduce((u, b) => u.union(b), box3(anchor.box));
+  const mid = whole.getCenter(new Vector3()), size = whole.getSize(new Vector3());
+  const reach = Math.max(size.x, size.y, size.z) * spread;
+  movers.forEach((m, k) => {
+    const dir = ends[k].getCenter(new Vector3()).sub(mid);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    dir.normalize().multiplyScalar(reach);
+    m.hover = new Matrix4().makeTranslation(dir.x, dir.y, Math.abs(dir.z)).multiply(m.end);
+  });
+  return { anchor: { id: anchor.id, plate: anchor.plate, box: anchor.box }, movers };
 }

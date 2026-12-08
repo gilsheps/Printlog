@@ -853,5 +853,6 @@
  "ייצוא סרטון": "Export video",
  "שמירת סרטון ההרכבה": "Save the assembly video",
  "פתח קובץ תלת-ממד (STL / 3MF)": "Open a 3D file (STL / 3MF)",
- "לא הצלחנו לקרוא את הקובץ": "Couldn't read the file"
+ "לא הצלחנו לקרוא את הקובץ": "Couldn't read the file",
+ "{} חלקים מ-{} פלטות": "{} parts from {} plates"
 }

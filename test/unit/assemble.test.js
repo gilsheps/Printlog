@@ -111,3 +111,66 @@ console.log('assembly slots, fit, poses, stacking ok');
   assert.deepStrictEqual(m.plates.map((p) => [p.id, p.objects]), [[1, 2], [2, 1], [3, 1]]);
   console.log('objects per plate ok');
 }
+
+// The file's own assembly (Bambu's Assembly view after a cut, a split or a STEP import): a robot printed
+// on 3 plates. Each object goes to where the file puts it, whatever the number of parts and plates.
+{
+  const { dataPlan } = loadSrc('src/assemble.js');
+  const { isRealAssembly } = loadSrc('src/parse.js');
+  const obj = (id, plate, at, asm, w, d, h) => ({ id, plate, at, asm, parts: [{ mesh: boxMesh(w, d, h, -w / 2, -d / 2, 0), name: 'p' + id }] });
+  // body 40x30x60, a head on top, an arm on each side, an antenna on the head
+  const robot = [
+    obj(1, 1, [128, 128, 0], [0, 0, 0], 40, 30, 60), // body
+    obj(2, 2, [435, 128, 0], [0, 0, 60], 30, 30, 30), // head, on top of the body
+    obj(3, 3, [100, -180, 0], [-25, 0, 5], 10, 10, 50), // left arm, beside the body
+    obj(4, 3, [150, -180, 0], [25, 0, 5], 10, 10, 50), // right arm
+    obj(5, 2, [480, 128, 0], [0, 0, 90], 6, 6, 10), // antenna, on the head
+  ];
+  const r = parse3MF(make3MF(robot));
+  assert.ok(r.meta.assembly, 'a real assembly is found');
+  assert.strictEqual(r.meta.assembly.objects.length, 5);
+  assert.ok(r.parts.every((p) => p.object), 'each object has its own meshes');
+  const plan = dataPlan(r.meta.assembly.objects);
+  assert.strictEqual(plan.anchor.id, '1', 'the biggest part (the body) stays');
+  assert.strictEqual(plan.movers.length, 4);
+  // printed (435,128) -> on the body's top: relative to the body as printed at (128,128): (128,128,60)
+  const head = plan.movers.find((m) => m.id === '2');
+  const at = (m) => { const e = m.end.elements; return [e[12], e[13], e[14]].map((x) => Math.round(x)); };
+  const centre = (m) => [m.box.min[0] + m.box.max[0], m.box.min[1] + m.box.max[1]].map((x) => x / 2);
+  const hc = centre(head);
+  near(hc[0] + at(head)[0], 128, 'head x over the body'); near(hc[1] + at(head)[1], 128, 'head y over the body');
+  near(at(head)[2], 60, 'head on top of the body');
+  const arm = plan.movers.find((m) => m.id === '3'), ac = centre(arm);
+  near(ac[0] + at(arm)[0], 103, 'left arm beside the body'); near(at(arm)[2], 5, 'arm height');
+  // the spread-out pose is the end pose pushed away from the middle, never below it
+  for (const m of plan.movers) assert.ok(m.hover.elements[14] >= m.end.elements[14] - 1e-6, 'hover not below the end');
+
+  // the same parts with Bambu's default Assembly-view data (where each was laid out, ~10 mm apart on the
+  // ground, as when parts are added one by one): no assembly, one mesh per plate as usual
+  const row = robot.map((o, k) => ({ ...o, asm: [k * 60, 0, 0] }));
+  const r2 = parse3MF(make3MF(row));
+  assert.strictEqual(r2.meta.assembly, undefined, 'a row of parts on the ground is not an assembly');
+  assert.ok(r2.parts.every((p) => p.object === undefined), 'meshes merged per plate again');
+  // parts far apart, even lifted: Bambu's test (80 % of parts in one touching group) fails
+  const far = robot.map((o, k) => ({ ...o, asm: [k * 300, 0, k * 10] }));
+  assert.strictEqual(parse3MF(make3MF(far)).meta.assembly, undefined, 'parts far apart are not an assembly');
+  // no Assembly-view data at all: as before
+  assert.strictEqual(parse3MF(make3MF(robot.map(({ asm, ...o }) => o))).meta.assembly, undefined);
+  // isRealAssembly: grows boxes by 3 mm; 80 % in one group; something stands on something
+  assert.ok(isRealAssembly([[0, 0, 0, 10, 10, 10], [0, 0, 12, 10, 10, 20]]), '2 mm gap, stacked');
+  assert.ok(!isRealAssembly([[0, 0, 0, 10, 10, 10], [0, 0, 18, 10, 10, 20]]), '8 mm gap');
+  assert.ok(!isRealAssembly([[0, 0, 0, 10, 10, 10], [12, 0, 0, 22, 10, 10]]), 'side by side on the ground');
+  // parts that pass the box test but don't touch (5 mm apart, stacked): separate things, not an assembly
+  const gap = robot.map((o) => (o.id === 2 ? { ...o, asm: [0, 0, 65] } : o.id === 5 ? { ...o, asm: [0, 0, 95] } : o));
+  assert.ok(parse3MF(make3MF(robot.map((o) => (o.id === 5 ? { ...o, asm: [0, 0, 95] } : o)))).meta.assembly, 'touching (0 mm) still found');
+  const { partsTouch } = loadSrc('src/parse.js');
+  const cube = (x, y, z, s) => { const p = []; const v = (a, b, c) => [x + a * s, y + b * s, z + c * s]; // two triangles per face
+    for (const [a, b, c, d] of [[v(0,0,0),v(1,0,0),v(1,1,0),v(0,1,0)],[v(0,0,1),v(1,0,1),v(1,1,1),v(0,1,1)],[v(0,0,0),v(1,0,0),v(1,0,1),v(0,0,1)],[v(0,1,0),v(1,1,0),v(1,1,1),v(0,1,1)],[v(0,0,0),v(0,1,0),v(0,1,1),v(0,0,1)],[v(1,0,0),v(1,1,0),v(1,1,1),v(1,0,1)]]) p.push(...a, ...b, ...c, ...a, ...c, ...d);
+    return { box: [x, y, z, x + s, y + s, z + s], pts: Float32Array.from(p) }; };
+  assert.ok(partsTouch([cube(0, 0, 0, 40), cube(10, 10, 40, 20)]), 'a cube on a cube touches (large faces, corners far apart)');
+  assert.ok(!partsTouch([cube(0, 0, 0, 40), cube(10, 10, 45, 20)]), '5 mm apart: no contact');
+  // copies of one part piled on one spot count once: 8 copies and a part far away are 2 parts, not touching
+  assert.ok(!partsTouch([cube(0, 0, 0, 20), ...Array.from({ length: 8 }, () => cube(100, 0, 0, 20))]), 'copies on one spot');
+  assert.ok(!parse3MF(make3MF(gap)).meta.assembly, 'parts 5 mm apart are not an assembly');
+  console.log('assembly from the file data ok');
+}

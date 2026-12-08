@@ -274,6 +274,9 @@ export class Viewer {
     const all = new THREE.Box3();
     const beds = new THREE.Group();
     if (base.bed) addBed(beds, base.bed, colors, all);
+    // each part starts a little after the one before; with many parts the steps get shorter, so the last
+    // one still lands by the end
+    const step = movers.length > 3 ? 2 / (movers.length - 1) : 1;
     this.asm = movers.map((m, k) => {
       if (m.bed) addBed(beds, { ...m.bed, x: m.bed.x + m.shift[0], y: m.bed.y + m.shift[1] }, { ...colors, opacity: 0.35 }, all);
       const outer = new THREE.Group();
@@ -283,7 +286,7 @@ export class Viewer {
       outer.add(inner);
       objs.add(outer);
       const start = centredPose(new THREE.Matrix4().makeTranslation(m.shift[0], m.shift[1], 0), m.box);
-      return { outer, k, start, end, hover: centredPose(m.hover, m.box) };
+      return { outer, k: k * step, start, end, hover: centredPose(m.hover, m.box) };
     });
     objs.rotation.x = -Math.PI / 2;
     group.add(beds, objs);
@@ -293,9 +296,11 @@ export class Viewer {
     group.updateMatrixWorld(true);
     const ob = new THREE.Box3().setFromObject(objs);
     const done = ob.isEmpty() ? new THREE.Vector3() : ob.getSize(new THREE.Vector3());
-    this.setAssemblyT(0);
-    group.updateMatrixWorld(true);
-    ob.union(new THREE.Box3().setFromObject(objs));
+    for (const tt of [0, 0.4, 0.6]) { // the start, the arc and the spread-out view all stay in the frame
+      this.setAssemblyT(tt);
+      group.updateMatrixWorld(true);
+      ob.union(new THREE.Box3().setFromObject(objs));
+    }
     if (!ob.isEmpty()) all.union(ob);
     const c = all.getCenter(new THREE.Vector3());
     group.position.set(-c.x, 0, -c.z);

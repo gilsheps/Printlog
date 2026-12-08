@@ -3,7 +3,7 @@ import { Library, kvGet, kvSet, uid, baseName, dirName, stripExt, prettyName } f
 import { parseModel, read3MFMeta, fileKind } from './parse.js';
 import { printerScreenHTML } from './printer.js';
 import { renderThumbnail, Viewer, bedLayout, pickVideoMime } from './render.js';
-import { findSlots, fitEdge, boxOf, planAssembly, startShifts } from './assemble.js';
+import { findSlots, fitEdge, boxOf, planAssembly, startShifts, dataPlan } from './assemble.js';
 import { readSyncFile, importPrints, attach, norm, isGeneric, entryResult } from './sync.js';
 import helperSrc from '../helper/shelf_sync.py';
 import { native, NativeDirHandle, toBlob } from './native.js';
@@ -2926,7 +2926,7 @@ async function loadView(path) {
       pe.classList.remove('asm');
       placePlates(false);
       pe.innerHTML = plates.map((p) => _t`<button class="btn small ${p.id === id ? 'on' : ''}" data-plate="${p.id}" title="${esc(p.name || '')}">פלטה ${p.id}${p.name ? ` · ${esc(p.name)}` : ''}${ps[p.id] === 'ok' ? ' ✓' : ps[p.id] === 'fail' ? ' ✗' : ''}</button>`).join('') + _t`<button class="btn small ${!id ? 'on' : ''}" data-plate="0">הכל</button>`
-        + (bases().length ? _t`<button class="btn small" id="asm-on" aria-pressed="false" title="איך החלקים מהפלטות מתחברים">הרכבה</button>` : '');
+        + (asmData || bases().length ? _t`<button class="btn small" id="asm-on" aria-pressed="false" title="איך החלקים מהפלטות מתחברים">הרכבה</button>` : '');
       pe.onclick = (e) => {
         const b = e.target.closest('[data-plate]');
         if (b) showPlate(+b.dataset.plate);
@@ -2941,6 +2941,9 @@ async function loadView(path) {
     const cutters = parsed.meta.cutters || [];
     const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const partsOf = (pid) => parsed.parts.filter((p) => p.plate === pid);
+    // The file's own assembly (Bambu's Assembly view, kept by a cut, a split or a STEP import, checked in
+    // parse.js): every object goes to where the file puts it, from any number of plates.
+    const asmData = parsed.meta.assembly && parsed.meta.assembly.objects.length > 1 ? parsed.meta.assembly : null;
     // every plate that can go into the base's slots: one object (it moves as one piece) with an edge that
     // fits a slot. All of them can be chosen; fitsInto picks the first ones, one per slot, to start with.
     const fitsAll = (base) => {
@@ -2964,7 +2967,7 @@ async function loadView(path) {
     const A = () => {
       const r = lib.data.files[path];
       let a = r ? r.assembly : asmLocal;
-      if (!a || !bases().includes(a.base)) {
+      if (!a || (!asmData && !bases().includes(a.base))) {
         a = { on: !!(a && a.on), swap: 0, flip: false, z: 0, rot: 0, ...suggest() };
         if (r) r.assembly = a; else asmLocal = a;
       }
@@ -3007,7 +3010,28 @@ async function loadView(path) {
         }
       }
     };
+    // the file's own assembly: the biggest part stays on its plate, every other part flies in from its
+    // plate (the plates in a row behind), through a spread-out view, to where the file puts it
+    const asmFromData = () => {
+      const { anchor, movers } = dataPlan(asmData.objects);
+      const partsOfObj = (id) => parsed.parts.filter((p) => p.object === id);
+      const rectOf = (pid, box) => (layout.ok ? layout.beds.get(pid) : { x: box.min[0] - 10, y: box.min[1] - 10, w: box.max[0] - box.min[0] + 20, d: box.max[1] - box.min[1] + 20 });
+      const baseRect = rectOf(anchor.plate, anchor.box);
+      // the other plates in a row behind the anchor's plate; parts on the anchor's plate start where they are
+      const others = [...new Set(movers.map((m) => m.plate))].filter((pid) => pid !== anchor.plate);
+      const plateBox = (pid) => { const bs = movers.filter((m) => m.plate === pid).map((m) => m.box); return { min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.max[k]))) }; };
+      const sh = startShifts(baseRect, others.map((pid) => rectOf(pid, plateBox(pid))));
+      const shifts = new Map(others.map((pid, i) => [pid, sh[i]]));
+      const bedShown = new Set();
+      const list = movers.map((m) => {
+        const own = m.plate === anchor.plate;
+        const bed = layout.ok && !own && !bedShown.has(m.plate) ? (bedShown.add(m.plate), layout.beds.get(m.plate)) : null;
+        return { parts: partsOfObj(m.id), box: m.box, end: m.end, hover: m.hover, shift: own ? [0, 0] : shifts.get(m.plate), bed };
+      });
+      return { base: { parts: partsOfObj(anchor.id), bed: layout.ok ? baseRect : null }, movers: list, anchor, plates: others.length + 1 };
+    };
     const showAsm = (t = 1, play = false, bar = true) => {
+      if (asmData) return showAsmData(t, play, bar);
       const a = A();
       const fit = fitsAll(a.base);
       const ids = a.plates.filter((pid) => fit.includes(pid));
@@ -3080,10 +3104,50 @@ async function loadView(path) {
       return dims;
     };
 
+    const showAsmData = (t = 1, play = false, bar = true) => {
+      const a = A();
+      const d = asmFromData();
+      const dims = viewer.showAssembly(d.base, d.movers, t);
+      S.viewPlate = d.anchor.plate;
+      $('#dims').classList.remove('hidden');
+      $('#dims').innerHTML = `<span class="ltr">${dims.x.toFixed(1)} × ${dims.y.toFixed(1)} × ${dims.z.toFixed(1)} mm</span> · <span role="status">${esc(_t`${d.movers.length + 1} חלקים מ-${d.plates} פלטות`)}</span>`;
+      if (!bar) return dims;
+      const pe = $('#plates');
+      pe.classList.remove('hidden');
+      pe.classList.add('asm');
+      placePlates(true);
+      pe.innerHTML = `<div class="prow asm-ctl">`
+        + _t`<button class="btn small primary" id="asm-play">${I.play}<span>הרכב</span></button><input type="range" id="asm-t" min="0" max="1000" value="${Math.round(t * 1000)}" aria-label="שלב ההרכבה">`
+        + (canRecord ? `<button class="btn small" id="asm-export" title="${esc(_t('סרטון של ההרכבה, לשליחה ללקוחות'))}">${I.download}<span>${esc(_t('ייצוא סרטון'))}</span></button>` : '')
+        + `</div><div class="prow asm-pick">`
+        + _t`<button class="btn small on" id="asm-on" aria-pressed="true" title="חזרה לתצוגת הפלטות">הרכבה</button>`
+        + `</div>`;
+      scrollHints(pe);
+      const setPlay = (st) => { const b = $('#asm-play span'); if (b) b.textContent = st === 'run' ? _t('עצור') : st === 'end' ? _t('מההתחלה') : _t('הרכב'); };
+      const tick = (tt, finished) => { const r = $('#asm-t'); if (r) r.value = Math.round(tt * 1000); if (finished) setPlay('end'); };
+      if (t >= 1) setPlay('end');
+      if (play) { viewer.playAssembly(tick); setPlay('run'); }
+      pe.onclick = (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); viewer.recAbort = true; showPlate(d.anchor.plate); }
+        else if (b.id === 'asm-play') {
+          if (viewer.asmPlay) { viewer.stopAssembly(); setPlay('stop'); }
+          else if (reduceMotion) { const nt = viewer.asmT >= 1 ? 0 : 1; viewer.setAssemblyT(nt); tick(nt, nt >= 1); if (nt < 1) setPlay('stop'); }
+          else { viewer.playAssembly(tick); setPlay('run'); }
+        } else if (b.id === 'asm-export') exportVideo(b);
+      };
+      pe.oninput = (e) => {
+        if (e.target.id === 'asm-t') { viewer.stopAssembly(); const nt = +e.target.value / 1000; viewer.setAssemblyT(nt); setPlay(nt >= 1 ? 'end' : 'stop'); }
+      };
+      pe.onchange = null;
+      return dims;
+    };
+
     const want = S.openPlate && plates.some((p) => p.id === S.openPlate) ? S.openPlate : plates.length > 1 ? plates[0].id : 0;
     // a file saved in assembly mode reopens assembled, also from a print of one of the assembled plates
     const saved = lib.data.files[path]?.assembly;
-    const asmOpen = plates.length > 1 && !!saved?.on && bases().length > 0 && (!S.openPlate || S.openPlate === saved.base || (saved.plates || []).includes(S.openPlate));
+    const asmOpen = plates.length > 1 && !!saved?.on && (asmData ? !S.openPlate || asmData.objects.some((o) => o.plate === S.openPlate) : bases().length > 0 && (!S.openPlate || S.openPlate === saved.base || (saved.plates || []).includes(S.openPlate)));
     S.openPlate = 0;
     const dims = asmOpen ? showAsm(1) : showPlate(want);
     ov.classList.add('hidden');

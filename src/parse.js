@@ -237,6 +237,105 @@ function parsePlates(xml) {
   return plates.sort((a, b) => a.id - b.id);
 }
 
+// Bambu Studio's Assembly view: <assemble><assemble_item object_id instance_id transform offset/>. Where
+// each object sits in the assembled model (3MF row-vector transform), by object id; first instance only.
+function parseAssembleItems(xml) {
+  const res = new Map();
+  if (!xml) return res;
+  const re = /<assemble_item\s+([^>]*?)\/?>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const a = m[1];
+    if (/\bvolume_id=/.test(a)) continue; // per-part poses (rare): the object's pose is enough
+    const id = /\bobject_id="(\d+)"/.exec(a), inst = /\binstance_id="(\d+)"/.exec(a), tr = /\btransform="([^"]+)"/.exec(a);
+    if (id && tr && (!inst || inst[1] === '0') && !res.has(id[1])) res.set(id[1], parseTransform(tr[1]));
+  }
+  return res;
+}
+
+// Is the Assembly-view data a real assembly, or only where the parts were laid out? Bambu writes the bed
+// position there for parts that were added one by one (a row on the ground, ~10 mm apart); a cut, a split
+// or a STEP import keeps the true assembled pose. Bambu's own test (its "assembly rate"): grow each part's
+// box by 3 mm, the largest group of touching parts must hold 80 % of them. And something must stand on
+// something else: a row of parts all on the ground is a layout, not an assembly.
+export function isRealAssembly(boxes, { grow = 3, rate = 0.8, lift = 1 } = {}) {
+  const n = boxes.length;
+  if (n < 2) return false;
+  const parent = boxes.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const near = (a, b) => [0, 1, 2].every((k) => a[k] - grow <= b[k + 3] + grow && b[k] - grow <= a[k + 3] + grow);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (near(boxes[i], boxes[j])) parent[find(i)] = find(j);
+  const size = new Map();
+  for (let i = 0; i < n; i++) size.set(find(i), (size.get(find(i)) || 0) + 1);
+  if (Math.max(...size.values()) / n < rate) return false;
+  const floor = Math.min(...boxes.map((b) => b[2]));
+  return boxes.some((b) => b[2] - floor > lift);
+}
+
+// Bambu's box test passes for parts that only stand side by side (separate products in a row, as laid out
+// in CAD) and for copies piled on one spot. A real assembly's parts touch: their surfaces meet. Each object's
+// vertices (assembled) go into a grid of `cell` mm; two objects touch when one has a vertex in or next to a
+// cell of the other. Copies on one spot (same box, same size) count once. 80 % of the parts must touch
+// one another (one connected group).
+export function partsTouch(objs, { cell = 2, rate = 0.8 } = {}) {
+  const k = (x, y, z) => ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536); // exact: cells within +-130 m
+  const list = [];
+  for (const o of objs) {
+    if (list.some((q) => q.n === o.pts.length && q.box.every((v, i) => Math.abs(v - o.box[i]) < 0.5))) continue; // a copy on the same spot
+    // the surface, not only the corners: big flat faces (CAD parts) have few vertices, so each triangle is
+    // sampled every `cell` mm
+    const grid = new Set(), t = o.pts;
+    const cells = [];
+    const add = (x, y, z) => {
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell), h = k(cx, cy, cz);
+      if (!grid.has(h)) { grid.add(h); cells.push([cx, cy, cz]); }
+    };
+    for (let i = 0; i + 8 < t.length; i += 9) {
+      const e = Math.max(Math.hypot(t[i + 3] - t[i], t[i + 4] - t[i + 1], t[i + 5] - t[i + 2]), Math.hypot(t[i + 6] - t[i], t[i + 7] - t[i + 1], t[i + 8] - t[i + 2]));
+      const m = Math.min(64, Math.ceil(e / cell));
+      if (m <= 1) { add(t[i], t[i + 1], t[i + 2]); add(t[i + 3], t[i + 4], t[i + 5]); add(t[i + 6], t[i + 7], t[i + 8]); continue; }
+      for (let u = 0; u <= m; u++) for (let v = 0; u + v <= m; v++) {
+        const a = u / m, b = v / m, c = 1 - a - b;
+        add(c * t[i] + a * t[i + 3] + b * t[i + 6], c * t[i + 1] + a * t[i + 4] + b * t[i + 7], c * t[i + 2] + a * t[i + 5] + b * t[i + 8]);
+      }
+    }
+    const lo = [0, 1, 2].map((d) => Math.floor(o.box[d] / cell) - 2), hi = [0, 1, 2].map((d) => Math.floor(o.box[d + 3] / cell) + 2);
+    list.push({ box: o.box, n: o.pts.length, grid, cells, lo, hi });
+  }
+  const n = list.length;
+  if (n < 2) return false;
+  const parent = list.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const g = 2 * cell;
+  const near = (a, b) => [0, 1, 2].every((d) => a[d] - g <= b[d + 3] && b[d] - g <= a[d + 3]);
+  // touching: a surface cell of one part is in, or next to, a surface cell of the other (within ~2 cells)
+  // a budget of cell lookups: parts whose boxes overlap but don't touch (a lid over a box, shells) are
+  // looked at cell by cell; past the budget the answer is no (no Assemble button), never a long wait
+  let budget = 2e7;
+  const touch = (a, b) => {
+    const p = a.cells.length <= b.cells.length ? a : b, q = p === a ? b : a;
+    for (const [x, y, z] of p.cells) {
+      if ((budget -= 27) < 0) return false;
+      if (x < q.lo[0] || x > q.hi[0] || y < q.lo[1] || y > q.hi[1] || z < q.lo[2] || z > q.hi[2]) continue;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) if (q.grid.has(k(x + dx, y + dy, z + dz))) return true;
+    }
+    return false;
+  };
+  const need = Math.ceil(rate * n), size = new Map(list.map((_, i) => [i, 1]));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (budget < 0) return false;
+    const a = find(i), b = find(j);
+    if (a !== b && near(list[i].box, list[j].box) && touch(list[i], list[j])) {
+      parent[a] = b; size.set(b, size.get(b) + size.get(a));
+      if (size.get(b) >= need) return true; // enough parts in one group already
+    }
+  }
+  if (budget < 0) return false;
+  size.clear();
+  for (let i = 0; i < n; i++) size.set(find(i), (size.get(find(i)) || 0) + 1);
+  return Math.max(...size.values()) / n >= rate;
+}
+
 function parseModelSettings(xml) {
   // object id -> { extruder, parts: {partId: extruder}, name }
   const res = new Map();
@@ -434,10 +533,15 @@ export function parse3MF(buffer, opts = {}) {
   const plates = parsePlates(settingsXml);
   const plateOf = new Map();
   for (const pl of plates) for (const o of pl.objects) plateOf.set(o, pl.id);
-  let curPlate = 0;
-  const buckets = new Map(); // plate|color -> Grow(Float32Array)
+  let curPlate = 0, curObj = '';
+  // Assembly-view poses on several plates: keep each object's geometry apart, so each can move on its own
+  const asmPoses = parseAssembleItems(settingsXml);
+  // (an object printed more than once would move as one piece: no assembly then)
+  const perObject = plates.length > 1 && asmPoses.size > 1 && asmPoses.size <= 150 && new Set(root.items.map((i) => i.objectid)).size === root.items.length;
+  const itemInfo = new Map(); // object id -> { plate, transform, box } as printed
+  const buckets = new Map(); // plate|color (or plate|object|color) -> Grow(Float32Array)
   const bucket = (color) => {
-    const k = curPlate + '|' + color;
+    const k = perObject ? curPlate + '|' + curObj + '|' + color : curPlate + '|' + color;
     let b = buckets.get(k);
     if (!b) { b = new Grow(Float32Array, 1 << 15); buckets.set(k, b); }
     return b;
@@ -494,10 +598,53 @@ export function parse3MF(buffer, opts = {}) {
   for (const it of items) {
     const s = objSettings.get(it.objectid);
     curPlate = plateOf.get(it.objectid) || 0;
+    curObj = it.objectid;
     itemBox = { min: new Vector3(Infinity, Infinity, Infinity), max: new Vector3(-Infinity, -Infinity, -Infinity) };
     visit(it.objectid, it.path || rootPath, it.transform.clone(), 0, s ? s.extruder : 0, s, it.objectid);
+    if (perObject && itemBox.min.x <= itemBox.max.x && !itemInfo.has(it.objectid)) itemInfo.set(it.objectid, { plate: curPlate, transform: it.transform, box: itemBox });
   }
-  const parts = [...buckets.entries()].filter(([, g]) => g.n).map(([k, g]) => { const i = k.indexOf('|'); return { plate: +k.slice(0, i), color: k.slice(i + 1), positions: g.out() }; });
+  let parts = [...buckets.entries()].filter(([, g]) => g.n).map(([k, g]) => {
+    const f = k.split('|');
+    return perObject ? { plate: +f[0], object: f[1], color: f.slice(2).join('|'), positions: g.out() } : { plate: +f[0], color: f.slice(1).join('|'), positions: g.out() };
+  });
+  if (perObject) {
+    // where each printed object goes in the assembly: delta = assembled pose x inverse(print pose), applied
+    // to the printed geometry. Kept only when the poses form a real assembly (isRealAssembly).
+    const objs = [];
+    for (const [id, inf] of itemInfo) {
+      const a = asmPoses.get(id);
+      if (!a || !inf.plate) continue;
+      const delta = a.clone().multiply(inf.transform.clone().invert());
+      const ab = new Vector3(Infinity, Infinity, Infinity), bb = new Vector3(-Infinity, -Infinity, -Infinity), c = new Vector3();
+      for (let k = 0; k < 8; k++) {
+        c.set(k & 1 ? inf.box.max.x : inf.box.min.x, k & 2 ? inf.box.max.y : inf.box.min.y, k & 4 ? inf.box.max.z : inf.box.min.z).applyMatrix4(delta);
+        ab.min(c); bb.max(c);
+      }
+      objs.push({ id, plate: inf.plate, delta: delta.elements.map((x) => +x.toFixed(6)), box: [...inf.box.min.toArray(), ...inf.box.max.toArray()].map((x) => +x.toFixed(4)), asmBox: [...ab.toArray(), ...bb.toArray()] });
+    }
+    const platesUsed = new Set(objs.map((o) => o.plate));
+    // the assembled vertices of each object, for the contact test
+    const assembled = (o) => {
+      const e = new Matrix4().fromArray(o.delta).elements, mine = parts.filter((p) => p.object === o.id);
+      const out = new Float32Array(mine.reduce((n, p) => n + p.positions.length, 0));
+      let j = 0;
+      for (const p of mine) { const a = p.positions; for (let i = 0; i < a.length; i += 3) { const x = a[i], y = a[i + 1], z = a[i + 2]; out[j++] = e[0] * x + e[4] * y + e[8] * z + e[12]; out[j++] = e[1] * x + e[5] * y + e[9] * z + e[13]; out[j++] = e[2] * x + e[6] * y + e[10] * z + e[14]; } }
+      return out;
+    };
+    if (objs.length > 1 && platesUsed.size > 1 && isRealAssembly(objs.map((o) => o.asmBox)) && partsTouch(objs.map((o) => ({ box: o.asmBox, pts: assembled(o) })))) {
+      meta.assembly = { objects: objs.map(({ asmBox, ...o }) => o) };
+    } else {
+      // no real assembly: one mesh per plate and colour again, as for any other file
+      const merged = new Map();
+      for (const p of parts) { const k = p.plate + '|' + p.color; (merged.get(k) || merged.set(k, []).get(k)).push(p.positions); }
+      parts = [...merged.entries()].map(([k, list]) => {
+        const i = k.indexOf('|');
+        const out = new Float32Array(list.reduce((n, a) => n + a.length, 0));
+        let o = 0; for (const a of list) { out.set(a, o); o += a.length; }
+        return { plate: +k.slice(0, i), color: k.slice(i + 1), positions: out };
+      });
+    }
+  }
   const used = [...new Set(parts.map((p) => p.plate))].filter(Boolean).sort((a, b) => a - b);
   meta.plateCount = plates.length;
   // the printed object each cutter belongs to, as [min x, y, z, max x, y, z] (plain numbers: the result crosses a worker)

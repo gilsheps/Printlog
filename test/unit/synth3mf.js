@@ -16,7 +16,8 @@ function tetraMesh(s = 5) {
     + '<triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2"/></triangles></mesh>';
 }
 const T = (m) => m.join(' ');
-// objects: [{ id, plate, at: [x,y,z], parts: [{ id, mesh, subtype, transform: [12 numbers], name }] }]
+// objects: [{ id, plate, at: [x,y,z], asm: [x,y,z], parts: [{ id, mesh, subtype, transform: [12 numbers], name }] }]
+// asm: where the object sits in Bambu's Assembly view (<assemble_item>), when given
 function make3MF(objects) {
   let pid = 1000;
   const res = [], items = [], cfg = [];
@@ -38,6 +39,8 @@ function make3MF(objects) {
     cfg.push(`<plate><metadata key="plater_id" value="${pl}"/><metadata key="plater_name" value=""/>`
       + objects.filter((o) => o.plate === pl).map((o) => `<model_instance><metadata key="object_id" value="${o.id}"/></model_instance>`).join('') + '</plate>');
   }
+  const asm = objects.filter((o) => o.asm);
+  if (asm.length) cfg.push('<assemble>' + asm.map((o) => `<assemble_item object_id="${o.id}" instance_id="0" transform="1 0 0 0 1 0 0 0 1 ${o.asm.join(' ')}" offset="0 0 0"/>`).join('') + '</assemble>');
   const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>${res.join('')}</resources><build>${items.join('')}</build></model>`;
   const zip = zipSync({
     '3D/3dmodel.model': strToU8(model),
