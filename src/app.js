@@ -70,6 +70,7 @@ const I = {
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>',
   printer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M9 7v6l3 3 3-3V7M7 18h10"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
@@ -223,7 +224,7 @@ function cancelParses(tag) {
 
 /* ================= state ================= */
 let lib = null;
-const S = { q: '', view: 'ok', tag: null, folder: null, sort: 'recent', selected: new Set(), open: null, tab: 'details', viewPath: null, printForm: null, lastScan: 0, mw: null, mwProfile: '' };
+const S = { q: '', view: 'ok', tag: null, folder: null, sort: 'recent', selected: new Set(), open: null, tab: 'details', viewPath: null, printForm: null, lastScan: 0, mw: null, mwProfile: '', dateF: null, groupBy: null, histLayout: null };
 const useOPFS = new URLSearchParams(location.search).has('opfs');
 
 const M = {
@@ -1452,12 +1453,21 @@ function renderShell() {
     renderAll();
   });
   $('#grid').addEventListener('click', onGridClick);
+  $('#main').addEventListener('scroll', () => { if (SC.el) scrubPing(); }, { passive: true });
+  window.addEventListener('resize', () => { if (SC.el) { SC.dirty = true; scrubFrame(); } dpopClose(); });
   $('#toolbar').addEventListener('change', (e) => {
     if (e.target.id === 'sort') { S.sort = e.target.value; renderGrid(); }
     if (e.target.id === 'splitp') { lib.data.prefs = { ...(lib.data.prefs || {}), splitPlates: e.target.checked }; lib.save(); renderGrid(); }
   });
   $('#toolbar').addEventListener('click', (e) => {
-    if (e.target.closest('[data-clear]')) { if (S.tag || S.folder != null) S.view = 'all'; S.tag = null; S.folder = null; S.src = null; S.q = ''; $('#q').value = ''; renderAll(); }
+    if (e.target.closest('[data-clear]')) { if (S.tag || S.folder != null) S.view = 'all'; S.tag = null; S.folder = null; S.src = null; S.q = ''; S.dateF = null; $('#q').value = ''; renderAll(); }
+    const df = e.target.closest('[data-datef]');
+    if (df) datePicker(df);
+    if (e.target.closest('[data-dateclr]')) setDateF(null);
+    const gb = e.target.closest('[data-groupby]');
+    if (gb) setTlPref('groupBy', gb.dataset.groupby);
+    const hl = e.target.closest('[data-hlayout]');
+    if (hl) setTlPref('histLayout', hl.dataset.hlayout);
     if (e.target.closest('[data-archiveall]')) archiveModels(toArchive());
     if (e.target.closest('[data-mwrefresh]')) loadMine(true);
     const mp = e.target.closest('[data-mwurl]');
@@ -1950,7 +1960,7 @@ function itemFileBadge(it) {
 
 function itemCardHTML(it, kind) {
   const run = kind === 'ok' ? it.lastOk : kind === 'fail' ? it.lastFail : it.last;
-  const count = kind === 'ok' ? it.n.ok : kind === 'fail' ? it.n.fail + it.n.cancel + it.n.partial : it.runs.length;
+  const count = kind === 'ok' ? it.n.ok : kind === 'fail' ? it.n.fail + it.n.cancel + it.n.partial : kind === 'run' ? 1 : it.runs.length;
   const path = it.model ? M.cur(it.model).path : '';
   const local = it.model ? (it.plate && platesOf(it.model).length > 1 ? lib.thumbURLs.get(path + '#' + it.plate) : lib.thumbURLs.get(path)) : null;
   const cached = coverCache.get(it.cover);
@@ -1972,23 +1982,202 @@ function itemCardHTML(it, kind) {
   </div>`;
 }
 
-function renderItems(kind) {
+// the ok / fail list: newest first; with a date filter an item counts when one of its runs of this kind falls in it
+function itemsList(kind) {
   const q = S.q.trim().toLowerCase();
-  let list = printItems().filter((it) => (kind === 'ok' ? it.n.ok : it.n.fail + it.n.cancel + it.n.partial));
-  if (q) list = list.filter((it) => (it.name + ' ' + it.design + ' ' + (it.model ? it.model.tags.join(' ') : '')).toLowerCase().includes(q));
-  const at = (it) => (kind === 'ok' ? it.lastOk : it.lastFail).t;
-  list.sort((a, b) => at(b) - at(a));
+  const mine = (r) => (kind === 'ok' ? r.result === 'ok' : r.result === 'fail' || r.result === 'cancel' || r.result === 'partial');
+  const lk = kind === 'ok' ? 'lastOk' : 'lastFail';
+  const out = [];
+  for (const it of printItems()) {
+    if (!(kind === 'ok' ? it.n.ok : it.n.fail + it.n.cancel + it.n.partial)) continue;
+    if (q && !(it.name + ' ' + it.design + ' ' + (it.model ? it.model.tags.join(' ') : '')).toLowerCase().includes(q)) continue;
+    if (!S.dateF) { out.push(it); continue; }
+    const r = it.runs.find((x) => mine(x) && dateOK(x.t));
+    if (r) out.push(r === it[lk] ? it : { ...it, [lk]: r });
+  }
+  return out.sort((a, b) => b[lk].t - a[lk].t);
+}
+function renderItems(kind) {
+  const list = itemsList(kind);
   S.items = new Map(list.map((it) => [it.key, it]));
   const g = $('#grid');
+  g.classList.toggle('tl-month', tlBy() === 'month');
+  g.classList.toggle('tl-year', tlBy() === 'year');
   if (!list.length) {
-    g.innerHTML = tlBanner() + `<div class="empty" style="grid-column:1/-1"><b>${kind === 'ok' ? _t('עוד אין הדפסות שהצליחו') : _t('אין הדפסות שנכשלו')}</b>${S.sync ? '' : _t('התחבר ל-Bambu ב„חיבור למדפסת” כדי לייבא את היסטוריית ההדפסות.')}</div>`;
+    g.innerHTML = tlBanner() + (S.dateF ? tlEmpty() : `<div class="empty" style="grid-column:1/-1"><b>${kind === 'ok' ? _t('עוד אין הדפסות שהצליחו') : _t('אין הדפסות שנכשלו')}</b>${S.sync ? '' : _t('התחבר ל-Bambu ב„חיבור למדפסת” כדי לייבא את היסטוריית ההדפסות.')}</div>`);
+    scrubOn();
     return;
   }
   S.visible = [...new Set(list.filter((it) => it.model).map((it) => it.model.id))];
   g.classList.toggle('selecting', S.selected.size > 0);
-  g.innerHTML = tlBanner() + list.map((it) => itemCardHTML(it, kind)).join('');
+  g.innerHTML = tlBanner() + tlGroupHTML(list.map((it) => ({ t: (kind === 'ok' ? it.lastOk : it.lastFail).t, html: itemCardHTML(it, kind) })));
   for (const el of $$('[data-cover]', g)) coverURL(el.dataset.cover).then((u) => { if (u) el.innerHTML = `<img src="${u}" alt="" loading="lazy">`; });
   for (const it of list) if (it.model && !it.cover) { const p = M.cur(it.model).path; if (M.rec(p).thumb) refreshThumb(p); }
+  scrubOn();
+}
+
+/* ---------- date timeline for ok / fail / history: day / month / year headers, a date filter, a side scrubber ---------- */
+// local-time keys: '2026', '2026-12', '2026-12-04'
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const tlKey = (t, by) => { const k = dayKey(t); return by === 'year' ? k.slice(0, 4) : by === 'month' ? k.slice(0, 7) : k; };
+const dateOK = (t) => !S.dateF || tlKey(t, S.dateF.kind) === S.dateF.val;
+const tlBy = () => S.groupBy || lib.data.prefs?.groupBy || 'day';
+const histLayout = () => S.histLayout || lib.data.prefs?.histLayout || 'list';
+function tlLabel(key, short) {
+  const [y, m, d] = key.split('-').map(Number);
+  try {
+    if (!m) return String(y);
+    if (!d) return new Date(y, m - 1, 1).toLocaleDateString(loc(), { month: short ? 'short' : 'long', year: 'numeric' });
+    const now = new Date(), yd = new Date(); yd.setDate(yd.getDate() - 1);
+    if (key === dayKey(now)) return _t('היום');
+    if (key === dayKey(yd)) return _t('אתמול');
+    return new Date(y, m - 1, d).toLocaleDateString(loc(), { weekday: 'short', day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  } catch { return key; }
+}
+const tlFilterLabel = (f) => (f.kind === 'day' ? fmtDate(new Date(f.val + 'T12:00').toISOString()) : tlLabel(f.val));
+// rows newest first ({ t, html }) with a header before each day / month / year; in days, a month header between months
+function tlGroupHTML(rows) {
+  const by = tlBy(), cnt = new Map();
+  for (const r of rows) { const k = tlKey(r.t, by); cnt.set(k, (cnt.get(k) || 0) + 1); }
+  let out = '', month = '', leaf = '';
+  for (const r of rows) {
+    const k = tlKey(r.t, by);
+    if (by === 'day' && k.slice(0, 7) !== month) { month = k.slice(0, 7); out += `<div class="tlh tlm"><button data-tlset="month:${month}">${esc(tlLabel(month))}</button></div>`; }
+    if (k !== leaf) { leaf = k; out += `<div class="tlh tl-${by}" data-tlkey="${k}"><button data-tlset="${by}:${k}">${esc(tlLabel(k))}</button><span class="tln">${cnt.get(k)}</span></div>`; }
+    out += r.html;
+  }
+  return out;
+}
+const tlEmpty = () => _t`<div class="empty" style="grid-column:1/-1"><b>אין הדפסות בתאריך הזה</b>${esc(tlFilterLabel(S.dateF))}<div style="margin-top:12px"><button class="btn" data-dateclr>הצג את כל התאריכים</button></div></div>`;
+// toolbar part: date button / active filter chip, grouping level, and (history) list / pictures
+function tlToolbar(hist) {
+  const by = tlBy(), seg = (attr, cur, opts) => `<span class="tseg" role="group">${opts.map(([v, l]) => `<button data-${attr}="${v}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${l}</button>`).join('')}</span>`;
+  return (S.dateF ? `<span class="dchip"><bdi>${esc(tlFilterLabel(S.dateF))}</bdi><button data-dateclr title="${esc(_t('נקה תאריך'))}" aria-label="${esc(_t('נקה תאריך'))}">×</button></span>` : '')
+    + `<button class="btn small" data-datef aria-haspopup="dialog">${I.calendar}${_t('תאריך')}</button>`
+    + seg('groupby', by, [['day', _t('ימים')], ['month', _t('חודשים')], ['year', _t('שנים')]])
+    + (hist ? seg('hlayout', histLayout(), [['list', _t('רשימה')], ['grid', _t('תמונות')]]) : '');
+}
+function setDateF(f) {
+  S.dateF = f;
+  dpopClose();
+  renderToolbar(); renderGrid();
+  $('#main').scrollTop = 0;
+}
+function setTlPref(k, v) {
+  S[k] = v;
+  lib.data.prefs = { ...(lib.data.prefs || {}), [k]: v }; lib.save();
+  renderToolbar(); renderGrid();
+  $('#main').scrollTop = 0;
+}
+const dpopClose = () => { const d = $('#dpop'); if (d) d.remove(); return !!d; };
+// the small date picker under the "Date" button: a day, a month or a year that has prints
+function datePicker(btn) {
+  if (dpopClose()) return;
+  const ts = []; for (const it of printItems()) for (const r of it.runs) if (r.t) ts.push(r.t);
+  const years = [...new Set(ts.map((t) => new Date(t).getFullYear()))].sort((a, b) => b - a);
+  const min = ts.length ? dayKey(Math.min(...ts)) : '', max = ts.length ? dayKey(Math.max(...ts)) : '';
+  const f = S.dateF || {};
+  const d = document.createElement('div');
+  d.className = 'dpop'; d.id = 'dpop'; d.setAttribute('role', 'dialog');
+  d.innerHTML = `<label>${_t('יום')}<input type="date" class="inp" id="dpday" min="${min}" max="${max}" value="${f.kind === 'day' ? f.val : ''}"></label>
+    <label>${_t('חודש')}<input type="month" class="inp" id="dpmon" min="${min.slice(0, 7)}" max="${max.slice(0, 7)}" value="${f.kind === 'month' ? f.val : ''}"></label>
+    <label>${_t('שנה')}<select class="inp" id="dpyear"><option value="">—</option>${years.map((y) => `<option ${f.kind === 'year' && f.val == y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>`;
+  document.body.appendChild(d);
+  const r = btn.getBoundingClientRect(), w = d.offsetWidth, vw = document.documentElement.clientWidth;
+  const rtl = document.documentElement.dir === 'rtl';
+  d.style.top = r.bottom + 6 + 'px';
+  d.style.left = Math.max(8, Math.min(vw - w - 8, rtl ? r.right - w : r.left)) + 'px';
+  d.addEventListener('change', (e) => {
+    const v = e.target.value;
+    if (!v) return;
+    setDateF({ kind: e.target.id === 'dpday' ? 'day' : e.target.id === 'dpmon' ? 'month' : 'year', val: v });
+  });
+  const off = (e) => { if (!d.isConnected) { document.removeEventListener('pointerdown', off, true); return; } if (!d.contains(e.target) && !e.target.closest('[data-datef]')) { d.remove(); document.removeEventListener('pointerdown', off, true); } };
+  document.addEventListener('pointerdown', off, true);
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') d.remove(); });
+}
+
+// Google Photos-like scrubber on the inline-end side of #main: year labels, a thumb that follows the scroll,
+// a "month year" bubble while scrolling / dragging; drag or tap to jump. Lives only while a timeline view is shown.
+const SC = { el: null, secs: [], raf: 0, hide: 0, drag: false, ro: null, dirty: true, max: 0 };
+function scrubOff() {
+  if (!SC.el) return;
+  SC.el.remove(); SC.el = null; SC.secs = [];
+  clearTimeout(SC.hide); cancelAnimationFrame(SC.raf); SC.raf = 0;
+  if (SC.ro) SC.ro.disconnect(); SC.ro = null;
+}
+function scrubOn() {
+  if (!SC.el) {
+    const el = SC.el = document.createElement('div');
+    el.className = 'scrub'; el.hidden = true;
+    el.innerHTML = '<div class="sc-years"></div><div class="sc-thumb"></div><div class="sc-bubble"></div>';
+    document.body.appendChild(el);
+    const go = (e) => {
+      const r = el.getBoundingClientRect(), th = 40;
+      const f = Math.max(0, Math.min(1, (e.clientY - r.top - th / 2) / (r.height - th)));
+      $('#main').scrollTop = f * SC.max;
+    };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); SC.drag = true; el.setPointerCapture(e.pointerId); scrubMeasure(); el.classList.add('on', 'drag'); go(e); });
+    el.addEventListener('pointermove', (e) => { if (SC.drag) go(e); });
+    const up = () => { SC.drag = false; el.classList.remove('drag'); scrubPing(); };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    SC.ro = new ResizeObserver(() => { SC.dirty = true; scrubFrame(); });
+    SC.ro.observe($('#grid'));
+  }
+  SC.dirty = true; scrubFrame();
+}
+function scrubFrame() { if (SC.el && !SC.raf) SC.raf = requestAnimationFrame(() => { SC.raf = 0; scrubUpdate(); }); }
+// scrolling: show the bubble and years, hide them a moment after it stops
+function scrubPing() {
+  if (!SC.el) return;
+  SC.el.classList.add('on');
+  clearTimeout(SC.hide);
+  SC.hide = setTimeout(() => { if (SC.el && !SC.drag) SC.el.classList.remove('on'); }, 1200);
+  scrubFrame();
+}
+function scrubMeasure() {
+  const el = SC.el, main = $('#main'), mr = main.getBoundingClientRect();
+  SC.dirty = false;
+  SC.max = main.scrollHeight - main.clientHeight;
+  // a header's own place (it may be stuck at the top): the first card / row under it, less the header's height
+  SC.secs = [...$$('#grid [data-tlkey]')].map((h) => {
+    const n = h.nextElementSibling;
+    const top = (n ? n.getBoundingClientRect().top - h.offsetHeight : h.getBoundingClientRect().top) - mr.top + main.scrollTop;
+    return { top, key: h.dataset.tlkey };
+  });
+  el.hidden = !(SC.secs.length && SC.max > main.clientHeight * 0.5);
+  if (el.hidden) return;
+  const sbw = main.offsetWidth - main.clientWidth, rtl = document.documentElement.dir === 'rtl', W = 28;
+  el.style.top = mr.top + 8 + 'px';
+  el.style.height = Math.max(60, mr.height - 16) + 'px';
+  el.style.left = (rtl ? mr.left + sbw + 2 : mr.left + main.clientWidth - W - 2) + 'px';
+  const H = mr.height - 16 - 40;
+  let last = -99, yrs = '';
+  for (const s of SC.secs) {
+    const y = s.key.slice(0, 4);
+    if (yrs.includes(`>${y}<`)) continue;
+    const px = Math.min(1, s.top / SC.max) * H + 20;
+    if (px - last < 18) continue;
+    last = px;
+    yrs += `<span style="top:${px}px">${y}</span>`;
+  }
+  el.firstElementChild.innerHTML = yrs;
+}
+function scrubUpdate() {
+  if (!SC.el) return;
+  if (SC.dirty) scrubMeasure();
+  if (SC.el.hidden) return;
+  const main = $('#main'), st = main.scrollTop, H = SC.el.offsetHeight - 40;
+  const f = SC.max ? Math.min(1, st / SC.max) : 0, y = f * H;
+  SC.el.children[1].style.transform = `translateY(${y}px)`;
+  // the section under a reading line that moves from the top of the view to its bottom with the scroll,
+  // so the first and the last sections both get their turn
+  const line = st + 8 + f * (main.clientHeight - 16);
+  let k = SC.secs[0].key;
+  for (const s of SC.secs) { if (s.top <= line) k = s.key; else break; }
+  const b = SC.el.children[2];
+  b.textContent = tlBy() === 'year' ? k.slice(0, 4) : tlLabel(k.slice(0, 7));
+  b.style.transform = `translateY(${y + 4}px)`;
 }
 
 // MakerWorld design of a cloud print: the newest run that carries one (designId is '0' / 0 when none)
@@ -2139,11 +2328,12 @@ function renderToolbar() {
   if (isMineView()) { renderMineToolbar(); return; }
   if (isDupsView()) { renderDupsToolbar(); return; }
   if (isStatsView()) { $('#toolbar').innerHTML = `<span class="title">${esc(_t('סטטיסטיקות ועלות'))}</span><span id="prog" class="progress"></span>`; if (S.progress) setProgress(S.progress.label, S.progress.frac); return; }
-  const n = inbox ? (S.unmatched || []).length : hist ? historyRows().length : itemsView ? printItems().filter((it) => (S.view === 'ok' ? it.n.ok : it.n.fail + it.n.cancel + it.n.partial)).length : filtered().length;
+  const n = inbox ? (S.unmatched || []).length : hist ? historyRows().length : itemsView ? itemsList(S.view).length : filtered().length;
   const title = (S.tag ? `#${S.tag}` : S.folder != null ? (S.folder || _t('תיקייה ראשית')) : { all: _t('כל הקבצים'), fav: _t('מועדפים'), ok: _t('הדפסות שהצליחו'), fail: _t('הדפסות שנכשלו'), never: _t('עוד לא הודפסו'), versions: _t('עם כמה גרסאות'), inbox: _t('הדפסות לא משויכות'), history: _t('כל ההדפסות'), mine: _t('המודלים שלי ב-MakerWorld') }[S.view]) + (S.src && !inbox && !hist && !itemsView ? ' · ' + SRC[S.src][0] : '');
   $('#toolbar').innerHTML = `
     <span class="title">${esc(title)}</span><span>${n} ${inbox || hist ? _t('הדפסות') : itemsView ? _t('פריטים') : _t('קבצים')}</span>
     ${S.tag || S.folder != null || S.src || S.q ? _t('<button class="btn small ghost" data-clear>נקה סינון</button>') : ''}
+    ${hist || itemsView ? tlToolbar(hist) : ''}
     <span id="prog" class="progress"></span>
     ${native && archiveOn() && S.view === 'ok' && itemsView ? (toArchive().length ? _t`<button class="btn small" data-archiveall title="מעלה ל-Drive את הקבצים של כל מה שהצליח ומוחק אותם מהמחשב">☁ העלה ל-Drive (${toArchive().length})</button>` : _t`<span class="btn small ghost" style="cursor:default" title="כל הקבצים של הדפסות שהצליחו כבר בארכיון">☁ הכול בארכיון</span>`) : ''}
     <span class="spacer" style="flex:1"></span>
@@ -2230,15 +2420,19 @@ function historyRows() {
   const q = S.q.trim().toLowerCase();
   const rows = [];
   for (const it of printItems()) for (const r of it.runs) rows.push({ it, r, t: r.t });
-  return rows.filter(({ it }) => !q || (it.name + ' ' + it.design).toLowerCase().includes(q)).sort((a, b) => b.t - a.t);
+  return rows.filter(({ it, t }) => (!q || (it.name + ' ' + it.design).toLowerCase().includes(q)) && dateOK(t)).sort((a, b) => b.t - a.t);
 }
 function renderHistory() {
   const rows = historyRows();
   S.items = new Map(rows.map(({ it }) => [it.key, it]));
-  const g = $('#grid');
+  const g = $('#grid'), grid = histLayout() === 'grid';
+  g.classList.toggle('tl-month', grid && tlBy() === 'month');
+  g.classList.toggle('tl-year', grid && tlBy() === 'year');
   const when = (t) => { try { return new Date(t).toLocaleString(loc(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
-  g.innerHTML = tlBanner() + `<div class="inbox hist" style="grid-column:1/-1">
-    ${rows.length ? rows.slice(0, 600).map(({ it, r }) => {
+  const empty = S.dateF ? tlEmpty() : _t('<div class="empty"><b>עוד אין הדפסות</b>התחבר ל-Bambu ב„חיבור למדפסת”, או רשום הדפסה מתוך קובץ.</div>');
+  // pictures: one card per run, with its own cover, result and date
+  const card = ({ it, r }) => itemCardHTML({ ...it, last: r, cover: r.coverFile || it.cover }, 'run');
+  const row = ({ it, r }) => {
       const path = it.model ? M.cur(it.model).path : '';
       const cached = coverCache.get(r.coverFile || it.cover);
       const local = path && ((it.plate && lib.thumbURLs.get(path + '#' + it.plate)) || lib.thumbURLs.get(path));
@@ -2249,11 +2443,15 @@ function renderHistory() {
           <div class="isub">${[when(r.t), r.printer, r.minutes ? fmtDur(r.minutes * 60) : '', r.grams ? r.grams + ' g' : '', (r.filaments || []).map((f) => f.type).filter(Boolean).join(' + '), printCostText(r, S.costOpts), r.source === 'manual' ? _t('ידני') : ''].filter(Boolean).map((x) => `<bdi>${esc(x)}</bdi>`).join(' · ')}</div></div>
         <span class="pill ${r.result}">${RESULT[r.result] || r.result}</span>
       </div>`;
-    }).join('') : _t('<div class="empty"><b>עוד אין הדפסות</b>התחבר ל-Bambu ב„חיבור למדפסת”, או רשום הדפסה מתוך קובץ.</div>')}
-  </div>`;
-  for (const el of $$('[data-cover]', g)) coverURL(el.dataset.cover).then((u) => { if (u) el.innerHTML = `<img src="${u}" alt="" style="width:100%;height:100%;object-fit:contain">`; });
+  };
+  const shown = rows.slice(0, 600);
+  const body = tlGroupHTML(shown.map((x) => ({ t: x.t, html: grid ? card(x) : row(x) })));
+  g.innerHTML = tlBanner() + (!rows.length ? (grid ? empty.replace('class="empty"', 'class="empty" style="grid-column:1/-1"') : `<div class="inbox hist" style="grid-column:1/-1">${empty}</div>`)
+    : grid ? body : `<div class="inbox hist" style="grid-column:1/-1">${body}</div>`);
+  for (const el of $$('[data-cover]', g)) coverURL(el.dataset.cover).then((u) => { if (u) el.innerHTML = grid ? `<img src="${u}" alt="" loading="lazy">` : `<img src="${u}" alt="" style="width:100%;height:100%;object-fit:contain">`; });
   const seen = new Set();
   for (const { it } of rows.slice(0, 120)) if (it.model) { const p = M.cur(it.model).path; if (!seen.has(p)) { seen.add(p); refreshThumb(p); } }
+  scrubOn();
 }
 
 /* ================= statistics + cost (src/stats.js) ================= */
@@ -2387,6 +2585,7 @@ function compareHTML(runs, m) {
 }
 
 function renderGrid() {
+  if (!((S.view === 'ok' || S.view === 'fail' || S.view === 'history') && !S.tag && S.folder == null)) { scrubOff(); $('#grid').classList.remove('tl-month', 'tl-year'); dpopClose(); }
   if (S.view === 'inbox' && !S.tag && S.folder == null) { $('#grid').classList.remove('selecting'); S.visible = []; renderInbox(); return; }
   if (S.view === 'history' && !S.tag && S.folder == null) { $('#grid').classList.remove('selecting'); S.visible = []; renderHistory(); return; }
   if ((S.view === 'ok' || S.view === 'fail') && !S.tag && S.folder == null) { renderItems(S.view); return; }
@@ -2643,6 +2842,9 @@ function quickLog(m, result, forPlate) {
 }
 
 function onGridClick(e) {
+  const ts = e.target.closest('[data-tlset]');
+  if (ts) { const [kind, val] = ts.dataset.tlset.split(':'); setDateF({ kind, val }); return; }
+  if (e.target.closest('[data-dateclr]')) { setDateF(null); return; }
   if (e.target.closest('[data-devfiles]')) { pickDeviceFiles(); return; }
   if (e.target.closest('[data-tlunmatched]')) { tlDialog(); return; }
   if (e.target.closest('.inbox')) { onInboxClick(e); return; }
@@ -2848,6 +3050,7 @@ function rememberScreen() {
   if (screens.length > 30) screens.shift();
 }
 function goBack() {
+  if (dpopClose()) return true;
   const ds = [...document.querySelectorAll('.dialog')];
   const d = ds[ds.length - 1];
   if (d) {
