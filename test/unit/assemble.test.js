@@ -103,3 +103,11 @@ console.log('assembly slots, fit, poses, stacking ok');
   assert.deepStrictEqual(sh.map((v) => v.map((x) => Math.round(x))), [[-557, 415], [-842, 115]]);
   console.log('start shifts ok');
 }
+
+// Assemble moves a plate as one piece: the parser says how many objects each plate holds, so a plate of
+// several separate objects (a base with belt pieces, two patches) is never pushed into a slot as a block
+{
+  const m = parse3MF(make3MF([plaque(10, 1, 100), plaque(12, 1, 160), plaque(11, 2, 400), stand(1, 60)])).meta;
+  assert.deepStrictEqual(m.plates.map((p) => [p.id, p.objects]), [[1, 2], [2, 1], [3, 1]]);
+  console.log('objects per plate ok');
+}

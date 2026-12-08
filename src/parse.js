@@ -502,7 +502,9 @@ export function parse3MF(buffer, opts = {}) {
   meta.plateCount = plates.length;
   // the printed object each cutter belongs to, as [min x, y, z, max x, y, z] (plain numbers: the result crosses a worker)
   meta.cutters = cutters.map((c) => ({ ...c, objBox: c.objBox.min.x <= c.objBox.max.x ? [...c.objBox.min.toArray(), ...c.objBox.max.toArray()].map((x) => +x.toFixed(4)) : null }));
-  meta.plates = used.length > 1 ? used.map((id) => ({ id, name: (plates.find((p) => p.id === id) || {}).name || '' })) : [];
+  // objects: how many separate objects sit on the plate (Assemble moves a plate as one piece, so only
+  // a one-object plate can go into a slot)
+  meta.plates = used.length > 1 ? used.map((id) => { const p = plates.find((q) => q.id === id) || {}; return { id, name: p.name || '', objects: p.objects ? p.objects.size : 0 }; }) : [];
   if (!parts.length) throw new Error('הקובץ לא מכיל גיאומטריה');
   if (!meta.title && root.metadata.Title) meta.title = root.metadata.Title;
   meta.triangles = triCount + decimated;

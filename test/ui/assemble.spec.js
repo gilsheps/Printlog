@@ -49,15 +49,32 @@ test('assemble: suggests the base with slots and the plates that fit, pairs them
   await expect(app.locator('#asm-t')).toHaveValue('1000');
 });
 
-test('assemble: no slot on the base -> stacked, with height and rotate controls', async ({ app }) => {
-  await openAssembly(app);
-  await app.locator('#asm-base').selectOption('1');
-  await expect(app.locator('[data-asm="2"]')).toHaveAttribute('aria-pressed', 'true'); // still chosen; plate 3 is not
-  await expect(app.locator('#asm-rot')).toBeVisible();
-  await expect(app.locator('#asm-z')).toBeVisible();
-  await expect(app.locator('#asm-swap')).toHaveCount(0);
-  await app.locator('#asm-rot').click();
-  await expect(app.locator('#asm-rot')).toBeVisible();
+// Assemble only where the file shows how parts go together (slots); no guessing for glued or stacked parts
+const openWith = async (page, file) => {
+  await page.route('**/files/phone_stand.3mf', (route) => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: file }));
+  await page.locator('#grid .card', { hasText: 'Phone stand' }).first().click();
+  await expect(page.locator('#plates [data-plate="1"]')).toBeVisible({ timeout: 30000 });
+};
+test('assemble: no slots in the file (parts glued or stacked, like a figure and its patches) -> no Assemble button', async ({ app }) => {
+  // three plates of plain parts, no slot cutters
+  const body = { id: 1, plate: 1, at: [128, 128, 0], parts: [{ mesh: boxMesh(60, 40, 120, -30, -20, 0), name: 'body' }] };
+  const patches = [2, 3].map((id, k) => ({ id, plate: 2, at: [400 + k * 40, 128, 0], parts: [{ mesh: boxMesh(20, 20, 2, -10, -10, 0), name: 'patch' }] }));
+  const base = { id: 4, plate: 3, at: [128, -180, 0], parts: [{ mesh: boxMesh(120, 80, 30, -60, -40, 0), name: 'base' }] };
+  await openWith(app, Buffer.from(make3MF([body, ...patches, base])));
+  await expect(app.locator('#plates [data-plate="3"]')).toBeVisible();
+  await expect(app.locator('#asm-on')).toHaveCount(0);
+});
+test('assemble: a plate of several separate objects is not put into a slot', async ({ app }) => {
+  // plate 1 holds two plaques: it would move as one block, so it is left out; plate 2 (one plaque) goes in
+  const two = [plaque(10, 1, 100), { ...plaque(12, 1, 160), id: 12 }];
+  await openWith(app, Buffer.from(make3MF([...two, plaque(11, 2, 435), stand(1, -307 + 80), stand(2, -307 + 170)])));
+  await app.locator('#plates #asm-on').click();
+  await expect(app.locator('#plates.asm')).toBeVisible();
+  await expect(app.locator('#asm-base')).toHaveValue('3');
+  await expect(app.locator('[data-asm="1"]')).toHaveCount(0);
+  await expect(app.locator('[data-asm="2"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(status(app)).toHaveText(/^\D*2\D+1\D*$/); // "plate 2 in slot 1" only
+  await expect(app.locator('#asm-base option')).toHaveCount(1); // only the plate with slots is a base
 });
 
 test('assemble: saved per file, the model reopens assembled; leaving the mode shows the plates again', async ({ app }) => {
