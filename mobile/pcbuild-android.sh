@@ -2,7 +2,7 @@
 # Build the Android app on the Windows build PC (ssh host "buildpc"), not on the Mac:
 # the debug APK, or with --release the signed AAB for Google Play.
 # Sends the working tree as it is now (committed + uncommitted, no ignored files) to
-# C:\build\Printlog-android, runs npm ci when a lockfile changed, the quick tests, the
+# C:\build\Printlog-android, runs npm ci when a lockfile changed, npm run check (root build + quick tests), the
 # mobile web build, cap sync and Gradle, then copies the result back to <repo>/release-android/.
 # Usage: mobile/pcbuild-android.sh [--release] [repo dir]
 #   --release: bundleRelease, signed with the upload key in C:\build\keys (printlog-upload.jks +
@@ -33,7 +33,8 @@ ssh "$HOST" "cd '$REMOTE'; \$ErrorActionPreference='Stop'
   if (-not (Test-Path node_modules) -or (Get-Content .lockhash -ErrorAction SilentlyContinue) -ne \$h) { npm.cmd ci; if (\$LASTEXITCODE) { exit 1 }; Set-Content .lockhash \$h }
   \$m=(Get-FileHash mobile\\package-lock.json).Hash
   if (-not (Test-Path mobile\\node_modules) -or (Get-Content mobile\\.lockhash -ErrorAction SilentlyContinue) -ne \$m) { npm.cmd ci --prefix mobile; if (\$LASTEXITCODE) { exit 1 }; Set-Content mobile\\.lockhash \$m }
-  node test/unit/run.js; if (\$LASTEXITCODE) { exit 1 }
+  # the root build first: some unit tests read its output (dist/mcp-server.js)
+  npm.cmd run check; if (\$LASTEXITCODE) { exit 1 }
   cd mobile
   \$env:PRINTLOG_BAMBU_TEST_BASE='$TEST_BASE'
   node build.mjs; if (\$LASTEXITCODE) { exit 1 }
