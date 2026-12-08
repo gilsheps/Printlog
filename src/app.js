@@ -2941,12 +2941,14 @@ async function loadView(path) {
     const cutters = parsed.meta.cutters || [];
     const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const partsOf = (pid) => parsed.parts.filter((p) => p.plate === pid);
-    const fitsInto = (base) => {
+    // every plate that can go into the base's slots: one object (it moves as one piece) with an edge that
+    // fits a slot. All of them can be chosen; fitsInto picks the first ones, one per slot, to start with.
+    const fitsAll = (base) => {
       const slots = findSlots(cutters, base);
       if (!slots.length) return [];
-      // a plate goes in only when it is one object (it moves as one piece) and one of its edges fits a slot
-      return plates.filter((q) => q.id !== base && (q.objects || 1) === 1 && slots.some((sl) => { const qp = partsOf(q.id); return fitEdge(qp, boxOf(qp), sl); })).map((q) => q.id).slice(0, slots.length);
+      return plates.filter((q) => q.id !== base && (q.objects || 1) === 1 && slots.some((sl) => { const qp = partsOf(q.id); return fitEdge(qp, boxOf(qp), sl); })).map((q) => q.id);
     };
+    const fitsInto = (base) => fitsAll(base).slice(0, findSlots(cutters, base).length);
     // Assemble is offered only where the file shows how the parts go together: a plate with slots and
     // plates that fit them. Parts that are glued, stacked or wrapped (no slot) can't be placed from the
     // file, so there is no guessing: no Assemble button at all.
@@ -3007,7 +3009,7 @@ async function loadView(path) {
     };
     const showAsm = (t = 1, play = false, bar = true) => {
       const a = A();
-      const fit = fitsInto(a.base);
+      const fit = fitsAll(a.base);
       const ids = a.plates.filter((pid) => fit.includes(pid));
       const plan = planAssembly({ plate: a.base, parts: partsOf(a.base), cutters }, ids.map((pid) => ({ id: pid, parts: partsOf(pid) })), a);
       plan.items = plan.items.filter((it) => it.slot >= 0); // more plates than free slots: the extra ones wait, never stacked
@@ -3059,7 +3061,8 @@ async function loadView(path) {
         else if (b.id === 'asm-flip') { a.flip = !a.flip; redo(); }
         else if (b.dataset.asm) {
           const pid = +b.dataset.asm;
-          a.plates = a.plates.includes(pid) ? a.plates.filter((x) => x !== pid) : [...a.plates, pid];
+          // one plate per slot: picking one when all slots are taken lets the earliest picked one out
+          a.plates = a.plates.includes(pid) ? a.plates.filter((x) => x !== pid) : [...ids, pid].slice(-Math.max(1, plan.slots.length));
           redo();
         }
       };

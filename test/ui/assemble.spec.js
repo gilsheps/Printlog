@@ -76,6 +76,20 @@ test('assemble: a plate of several separate objects is not put into a slot', asy
   await expect(status(app)).toHaveText(/^\D*2\D+1\D*$/); // "plate 2 in slot 1" only
   await expect(app.locator('#asm-base option')).toHaveCount(1); // only the plate with slots is a base
 });
+test('assemble: more plates fit than there are slots -> all can be picked, one per slot', async ({ app }) => {
+  // three plaques for a base with two slots (like a set of QR plaques and two stands)
+  await openWith(app, Buffer.from(make3MF([plaque(10, 1, 128), plaque(11, 2, 435), plaque(12, 4, 742), stand(1, -307 + 80), stand(2, -307 + 170)])));
+  await app.locator('#plates #asm-on').click();
+  await expect(app.locator('#asm-base')).toHaveValue('3');
+  for (const id of ['1', '2', '4']) await expect(app.locator(`[data-asm="${id}"]`)).toBeVisible(); // plate 4 is offered too
+  await expect(app.locator('[data-asm="1"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator('[data-asm="2"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator('[data-asm="4"]')).toHaveAttribute('aria-pressed', 'false');
+  await app.locator('[data-asm="4"]').click(); // both slots taken: plate 1 (picked first) makes room
+  await expect(app.locator('[data-asm="4"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator('[data-asm="1"]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(status(app)).toHaveText(/2\D+\d\D+4\D+\d/); // plates 2 and 4 in the slots
+});
 
 test('assemble: saved per file, the model reopens assembled; leaving the mode shows the plates again', async ({ app }) => {
   await openAssembly(app);
