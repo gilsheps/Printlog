@@ -141,7 +141,13 @@ public class DeviceFilesPlugin extends Plugin {
             String name = displayName(u);
             if (name == null || name.isEmpty()) name = "?";
             String clean = clean(name);
-            if (!isModel(clean)) { skipped.put(name); continue; }
+            if (!isModel(clean)) {
+                // some apps (e.g. a chat app's download) hand over a model without its extension: go by the content
+                String ext = sniff(u);
+                if (ext == null) { skipped.put(name); continue; }
+                clean = clean.replaceAll("(?i)\\.(stl|3mf)\\.[a-z0-9]{1,5}$", ""); // "x.stl.txt" -> "x"
+                clean = (clean.isEmpty() || "?".equals(clean) ? "model" : clean) + ext;
+            }
             try { files.put(copy(u, clean)); } catch (Exception e) { failed.put(name); }
         }
         return r;
@@ -231,6 +237,31 @@ public class DeviceFilesPlugin extends Plugin {
     private static boolean isModel(String n) {
         String l = n.toLowerCase(Locale.ROOT);
         return l.endsWith(".stl") || l.endsWith(".3mf");
+    }
+
+    // ".stl" / ".3mf" from the first bytes, or null: binary STL (size = 84 + 50 x triangles), ASCII STL, a 3MF zip
+    private String sniff(Uri u) {
+        ContentResolver cr = getContext().getContentResolver();
+        byte[] h = new byte[1024];
+        int n;
+        try (InputStream in = cr.openInputStream(u)) { if (in == null) return null; n = readFull(in, h); } catch (Exception e) { return null; }
+        if (n >= 4 && h[0] == 'P' && h[1] == 'K' && h[2] == 3 && h[3] == 4) {
+            try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(cr.openInputStream(u))) {
+                for (java.util.zip.ZipEntry e; (e = z.getNextEntry()) != null; )
+                    if (e.getName().toLowerCase(Locale.ROOT).endsWith(".model") && e.getName().toLowerCase(Locale.ROOT).startsWith("3d/")) return ".3mf";
+            } catch (Exception ignored) { }
+            return null;
+        }
+        String head = new String(h, 0, n, StandardCharsets.ISO_8859_1).trim().toLowerCase(Locale.ROOT);
+        if (head.startsWith("solid") && head.contains("facet")) return ".stl";
+        if (n < 84) return null;
+        long tris = (h[80] & 0xffL) | (h[81] & 0xffL) << 8 | (h[82] & 0xffL) << 16 | (h[83] & 0xffL) << 24;
+        long size = 0;
+        try (InputStream in = cr.openInputStream(u)) {
+            byte[] buf = new byte[1 << 16];
+            for (int k; (k = in.read(buf)) > 0; ) size += k;
+        } catch (Exception e) { return null; }
+        return tris > 0 && size == 84 + 50 * tris ? ".stl" : null;
     }
 
     private static void add(List<Uri> l, Uri u) { if (u != null && !l.contains(u)) l.add(u); }
