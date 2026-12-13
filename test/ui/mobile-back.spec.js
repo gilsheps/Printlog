@@ -48,6 +48,27 @@ test('phone header: the logo has no hamburger, is a named button, and opens / cl
   await expect(app.locator('#app.side-open')).toHaveCount(0);
 });
 
+test('phone drawer: a tap on a card beside the open menu only closes the menu', async ({ app }) => {
+  await expect(app.locator('#grid .card').first()).toBeVisible();
+  await app.locator('header.top .logo').click();
+  await expect(app.locator('#app.side-open aside.side')).toBeVisible();
+  // a point of a card that is not under the drawer (the drawer covers the start side: the right in Hebrew, the left in English)
+  const side = await rect(app.locator('aside.side'));
+  let x = null, y = null;
+  for (const card of await app.locator('#grid .card').all()) {
+    const c = await rect(card);
+    const px = side.left > 10 ? Math.min(c.right - 8, side.left - 8) : Math.max(c.left + 8, side.right + 8);
+    if (px > c.left && px < c.right && c.top > side.top && c.top + c.height / 2 < 800) { x = px; y = c.top + c.height / 2; break; }
+  }
+  expect(x, 'a card beside the drawer').not.toBeNull();
+  await app.mouse.click(x, y);
+  await expect(app.locator('#app.side-open')).toHaveCount(0);
+  await expect(app.locator('.modal-wrap, .dialog')).toHaveCount(0);
+  // the next tap on the card opens it as usual
+  await app.mouse.click(x, y);
+  await expect(app.locator('.modal-wrap .modal, .dialog .box').first()).toBeVisible(); // a model (3D view) or a print (details)
+});
+
 test('phone header: tapping the logo again closes the drawer', async ({ app }) => {
   const logo = app.locator('header.top .logo');
   const r = await rect(logo);

@@ -1427,7 +1427,12 @@ function renderShell() {
   if (MOBILE) { logo.setAttribute('role', 'button'); logo.setAttribute('aria-label', _t('תפריט')); }
   window.printlogBack = goBack; // the Android Back button asks this first (MainActivity)
   $('#side').addEventListener('click', (e) => { if (e.target.closest('button')) $('#app').classList.remove('side-open'); });
-  $('#main').addEventListener('click', () => $('#app').classList.remove('side-open'));
+  // with the menu open, a tap beside it only closes the menu: it must not also open the model under the finger
+  $('#main').addEventListener('click', (e) => {
+    if (!$('#app').classList.contains('side-open')) return;
+    $('#app').classList.remove('side-open');
+    e.stopPropagation(); e.preventDefault();
+  }, true);
   markSettingsUpdate();
   if (native && native.onOpenSettings) native.onOpenSettings(() => printerDialog());
   if (!document.__settingsKey) { document.__settingsKey = 1; document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === ',' && !(native && navigator.platform.startsWith('Mac'))) { e.preventDefault(); printerDialog(); } }); }
