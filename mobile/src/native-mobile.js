@@ -236,10 +236,10 @@ async function openOut() {
   const d = (await readJson(OUT)) || {};
   out = { schema: 1, helper: {}, printers: {}, prints: Array.isArray(d.prints) ? d.prints : [] };
   if (d.idsVer) out.idsVer = d.idsVer;
-  // failures from before a download path existed are forgotten once, so those prints are offered again
-  // (1: large models up to 1.1.33; 2: files sliced in Bambu Studio, before the profile lookup in 1.1.50)
-  if (!(d.dlFix >= 2)) for (const p of out.prints) { delete p.modelGone; delete p.modelTries; delete p.modelError; }
-  out.dlFix = 2;
+  // up to 1.1.33 large models failed on the phone (whole file through the JS bridge) and were marked
+  // as "no file": forget those failures once, so they're offered again
+  if (!(d.dlFix >= 1)) for (const p of out.prints) { delete p.modelGone; delete p.modelTries; delete p.modelError; }
+  out.dlFix = 1;
   out.helper = { version: 'app', app: true, mode: cfg().mode, host: 'android', started: nowIso() };
   for (const c of out.prints.filter((p) => p.source === 'cloud')) foldLive(out.prints, c);
   return out;
