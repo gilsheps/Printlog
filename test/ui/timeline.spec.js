@@ -166,7 +166,7 @@ test('scrubber: on the inline-end side, follows the scroll, drag and tap jump, m
 // review shots: desktop he-light and phone he-dark of the ok view with headers and the scrubber
 test('timeline screenshots', async ({ app }, testInfo) => {
   const dir = process.env.PRINTLOG_UI_TIMELINE_SHOTS;
-  test.skip(!dir || !['desktop-1360-he-light', 'phone-360-he-dark'].includes(testInfo.project.name), 'set PRINTLOG_UI_TIMELINE_SHOTS');
+  test.skip(!dir || !['desktop-1360-he-light', 'phone-360-he-dark', 'phone-360-he-light', 'phone-360-en-light'].includes(testInfo.project.name), 'set PRINTLOG_UI_TIMELINE_SHOTS');
   await expect(app.locator('.scrub')).toBeVisible();
   await app.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = m.scrollHeight * 0.3; });
   await expect(app.locator('.scrub')).toHaveClass(/\bon\b/);
@@ -174,4 +174,19 @@ test('timeline screenshots', async ({ app }, testInfo) => {
   require('fs').mkdirSync(dir, { recursive: true });
   await app.screenshot({ path: require('path').join(dir, `ok-${testInfo.project.name}.png`) });
   await shot(app, testInfo, 'timeline-ok');
+  const save = (n) => app.screenshot({ path: require('path').join(dir, `${n}-${testInfo.project.name}.png`) });
+  // the top of the list: toolbar with the date button and the grouping
+  await app.evaluate(() => { document.querySelector('#main').scrollTop = 0; });
+  await app.waitForTimeout(300);
+  await save('ok-top');
+  await app.locator('#toolbar [data-groupby="month"]').click();
+  await save('ok-months');
+  await app.locator('#toolbar [data-groupby="day"]').click();
+  await goView(app, 'history');
+  await app.locator('#toolbar [data-hlayout="grid"]').click();
+  await app.waitForTimeout(300);
+  await save('history-pictures');
+  await app.locator('#toolbar [data-hlayout="list"]').click();
+  await app.waitForTimeout(300);
+  await save('history-list');
 });

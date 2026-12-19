@@ -2148,18 +2148,16 @@ function scrubMeasure() {
   el.hidden = !(SC.secs.length && SC.max > main.clientHeight * 0.5);
   if (el.hidden) return;
   const sbw = main.offsetWidth - main.clientWidth, rtl = document.documentElement.dir === 'rtl', W = 28;
-  el.style.top = mr.top + 8 + 'px';
-  el.style.height = Math.max(60, mr.height - 16) + 'px';
   el.style.left = (rtl ? mr.left + sbw + 2 : mr.left + main.clientWidth - W - 2) + 'px';
   const H = mr.height - 16 - 40;
   let last = -99, yrs = '';
   for (const s of SC.secs) {
     const y = s.key.slice(0, 4);
     if (yrs.includes(`>${y}<`)) continue;
-    const px = Math.min(1, s.top / SC.max) * H + 20;
-    if (px - last < 18) continue;
-    last = px;
-    yrs += `<span style="top:${px}px">${y}</span>`;
+    const f = Math.min(1, s.top / SC.max);
+    if ((f - last) * H < 18) continue;
+    last = f;
+    yrs += `<span style="top:calc(${f} * (100% - 40px) + 20px)">${y}</span>`; // follows the track as its top moves
   }
   el.firstElementChild.innerHTML = yrs;
 }
@@ -2167,7 +2165,12 @@ function scrubUpdate() {
   if (!SC.el) return;
   if (SC.dirty) scrubMeasure();
   if (SC.el.hidden) return;
-  const main = $('#main'), st = main.scrollTop, H = SC.el.offsetHeight - 40;
+  const main = $('#main'), st = main.scrollTop, mr = main.getBoundingClientRect();
+  // the track starts under the toolbar while it is on screen, so it never covers the date button or the count
+  const top = Math.max(mr.top, $('#toolbar').getBoundingClientRect().bottom) + 8;
+  SC.el.style.top = top + 'px';
+  SC.el.style.height = Math.max(60, mr.bottom - 8 - top) + 'px';
+  const H = SC.el.offsetHeight - 40;
   const f = SC.max ? Math.min(1, st / SC.max) : 0, y = f * H;
   SC.el.children[1].style.transform = `translateY(${y}px)`;
   // the section under a reading line that moves from the top of the view to its bottom with the scroll,

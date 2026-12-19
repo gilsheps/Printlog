@@ -50,6 +50,8 @@ test('phone header: the logo has no hamburger, is a named button, and opens / cl
 
 test('phone drawer: a tap on a card beside the open menu only closes the menu', async ({ app }) => {
   await expect(app.locator('#grid .card').first()).toBeVisible();
+  // by month: rows hold two cards (by day a row is often one card, all under the drawer)
+  await app.locator('#toolbar [data-groupby="month"]').click();
   await app.locator('header.top .logo').click();
   await expect(app.locator('#app.side-open aside.side')).toBeVisible();
   // a point of a card that is not under the drawer (the drawer covers the start side: the right in Hebrew, the left in English)
