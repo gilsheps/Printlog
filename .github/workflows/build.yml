@@ -57,7 +57,8 @@ jobs:
         run: |
           mkdir -p build/go2rtc
           curl -fsSL -o /tmp/go2rtc.zip "https://github.com/AlexxIT/go2rtc/releases/download/v1.9.15/${{ matrix.go2rtc }}"
-          unzip -o /tmp/go2rtc.zip -d build/go2rtc
+          # the Windows runner has no unzip any more: 7-Zip is there
+          if command -v unzip >/dev/null; then unzip -o /tmp/go2rtc.zip -d build/go2rtc; else 7z x -y -obuild/go2rtc /tmp/go2rtc.zip; fi
           chmod +x build/go2rtc/go2rtc* || true
           ls -l build/go2rtc
       - name: Package
