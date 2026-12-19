@@ -33,7 +33,7 @@ class Output {
     // nothing is written, so it is never replaced by this empty start
     this.readOnly = READ_ONLY.includes(r.state);
     const d = r.data;
-    if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (Array.isArray(d.timelapseUnmatched)) this.data.timelapseUnmatched = d.timelapseUnmatched; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
+    if (d) { if (Array.isArray(d.prints)) this.data.prints = d.prints; if (d.idsVer) this.data.idsVer = d.idsVer; if (d.dlFix) this.data.dlFix = d.dlFix; if (Array.isArray(d.timelapseSeen)) this.data.timelapseSeen = d.timelapseSeen; if (Array.isArray(d.timelapseUnmatched)) this.data.timelapseUnmatched = d.timelapseUnmatched; if (d.storageBlocked && typeof d.storageBlocked === 'object') this.data.storageBlocked = d.storageBlocked; }
     this.data.helper = { version: 'app', app: true, mode, host: os.hostname(), started: nowIso() };
     this.lastWrite = 0; this.pending = false;
     // older versions missed some matches and left a live duplicate next to the cloud record
@@ -329,6 +329,11 @@ class Engine {
     } catch (e) { this.log('model: move failed ' + e.message); }
     // a print given up on before its printer was reachable on the LAN gets another chance (its storage)
     // (and a cloud print that was only given up on while signed out)
+    // cloud prints given up on before the profile lookup existed (files sliced in Bambu Studio) are asked for again, once
+    if (!(out.data.dlFix >= 2) && !out.readOnly) {
+      for (const p of out.data.prints) if (/^cloud-/.test(p.key) && p.profileId && !p.modelFile) { delete p.modelGone; delete p.modelTries; delete p.modelError; }
+      out.data.dlFix = 2; out.write();
+    }
     for (const p of out.data.prints) {
       if (!p.modelGone) continue;
       if ((!p.storageMiss && this.storageOpen(cfg, p)) || (cfg.cloud?.token && /^cloud-/.test(p.key) && (p.modelTries || 0) < 2)) delete p.modelGone;

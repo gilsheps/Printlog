@@ -20,6 +20,7 @@ const API = {
   preference: 'https://api.bambulab.com/v1/design-user-service/my/preference',
   profile: 'https://api.bambulab.com/v1/user-service/my/profile',
   projects: 'https://api.bambulab.com/v1/iot-service/api/user/project',
+  userProfile: 'https://api.bambulab.com/v1/iot-service/api/user/profile',
   instance: 'https://api.bambulab.com/v1/design-service/instance',
 };
 // find a downloadable 3MF link anywhere inside an API response
@@ -176,6 +177,16 @@ class BambuCloud {
         }
         tried.push('project');
       } catch (err) { tried.push('project:' + err.message); }
+    }
+    // a file sliced in Bambu Studio and sent over the cloud: no project id on the task, but its model + profile ids point at the 3MF
+    if (e.modelId && e.profileId && e.profileId !== '0') {
+      try {
+        const { json } = await this.req('GET', `${this.url('userProfile')}/${e.profileId}?model_id=${encodeURIComponent(e.modelId)}`);
+        const url = typeof json.url === 'string' && /^https?:\/\//.test(json.url) ? json.url : ''; // not find3mfUrl: context.configs[].url are single Metadata files
+        log(`model: profile ${e.profileId} -> ${url ? 'url' : 'no url'} (${Object.keys(json).join(',')})`);
+        if (url) return { url, via: 'profile', name: json.filename || json.name || '' };
+        tried.push('profile');
+      } catch (err) { tried.push('profile:' + err.message); }
     }
     for (const id of [e.instanceId, e.profileId].filter((x) => x && x !== '0')) {
       try {
