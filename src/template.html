@@ -260,7 +260,12 @@ main{overflow:auto;position:relative}
 .scrub:hover .sc-years,.scrub.on .sc-years{opacity:1}
 .sc-years span{position:absolute;inset-inline-end:18px;transform:translateY(-50%);font-size:11px;font-weight:600;color:var(--ink2);background:color-mix(in srgb,var(--panel) 90%,transparent);border-radius:6px;padding:0 5px;white-space:nowrap}
 .sc-bubble{position:absolute;top:0;inset-inline-end:22px;padding:6px 12px;border-radius:16px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s}
-.scrub.on .sc-bubble{opacity:1}
+/* the side bubble while dragging the scrubber; the top chip (.tlchip) while scrolling */
+.scrub.drag .sc-bubble{opacity:1}
+.scrub.drag~.tlchip{opacity:0}
+.tlchip{position:fixed;z-index:20;transform:translateX(-50%);padding:6px 14px;border-radius:16px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s}
+.tlchip.on{opacity:1}
+body:has(#app.side-open) .tlchip,body:has(.scrub[hidden]) .tlchip{display:none}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;cursor:pointer;position:relative;transition:transform .12s,box-shadow .12s,border-color .12s;content-visibility:auto;contain-intrinsic-size:260px}
 .card:hover{box-shadow:var(--shadow);border-color:var(--line2);transform:translateY(-1px)}
 .card.selected{outline:2px solid var(--accent);outline-offset:-2px}

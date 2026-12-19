@@ -140,6 +140,9 @@ test('scrubber: on the inline-end side, follows the scroll, drag and tap jump, m
   await app.mouse.move(x, r.top + r.height / 2, { steps: 4 });
   await expect(sc).toHaveClass(/\bon\b/);
   await expect(sc.locator('.sc-bubble')).toHaveText(monthRe(lang));
+  // while dragging: the side bubble shows, the top chip does not (one date at a time)
+  await expect(sc.locator('.sc-bubble')).toHaveCSS('opacity', '1');
+  await expect(app.locator('.tlchip')).toHaveCSS('opacity', '0');
   await app.mouse.move(x, r.bottom - 2, { steps: 4 });
   await app.mouse.up();
   await expect.poll(scroll).toBeGreaterThan(0.97);
@@ -161,6 +164,45 @@ test('scrubber: on the inline-end side, follows the scroll, drag and tap jump, m
   await expect(app.locator('.scrub')).toHaveCount(0);
   await goView(app, 'ok');
   if (testInfo.project.name.startsWith('phone') || testInfo.project.name.startsWith('desktop')) await expect(app.locator('.scrub')).toBeVisible();
+});
+
+test('date chip: shows the date at the top while scrolling, never over the toolbar, fades after', async ({ app, lang }) => {
+  await goView(app, 'history');
+  await expect(app.locator('.scrub')).toBeVisible();
+  const chip = app.locator('.tlchip');
+  await expect(chip).toHaveCount(1);
+  await expect(chip).not.toHaveClass(/\bon\b/);
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  // a small scroll: the toolbar is still on screen, the chip sits below it
+  await app.evaluate(() => { document.querySelector('#main').scrollTop = 40; });
+  await expect(chip).toHaveClass(/\bon\b/);
+  const c1 = await rect(chip);
+  for (const sel of ['#toolbar [data-datef]', '#toolbar .title + span']) {
+    const b = await rect(app.locator(sel));
+    if (b.bottom > 0) expect(overlap(c1, b), `chip over ${sel}`).toBe(false);
+  }
+  // day grouping: day and month of the first day header at the top
+  const dayRe = lang === 'en' ? /^\d{1,2} [A-Z][a-z]+$/ : /^\d{1,2} ב[֐-׿]+$/;
+  await expect(chip).toHaveText(dayRe);
+  // deeper: the chip follows the day at the top of the view
+  await app.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = (m.scrollHeight - m.clientHeight) * 0.6; });
+  await expect(chip).toHaveText(dayRe);
+  // the same rule as the app: the last header whose section starts at the top line (under the stuck header)
+  const topKey = () => app.evaluate(() => { const m = document.querySelector('#main'), top = m.getBoundingClientRect().top, hh = document.querySelector('#grid .tlh[data-tlkey]').offsetHeight; let k = ''; for (const h of document.querySelectorAll('#grid .tlh[data-tlkey]')) { const n = h.nextElementSibling; if ((n ? n.getBoundingClientRect().top : h.getBoundingClientRect().top) - h.offsetHeight - top <= hh + 4) k = h.dataset.tlkey; } return +k.slice(8, 10); });
+  await expect.poll(async () => +(await chip.innerText()).match(/\d+/)[0] === await topKey()).toBe(true);
+  // centred over the list, within the screen
+  const c2 = await rect(chip), main = await rect(app.locator('#main'));
+  expect(c2.left).toBeGreaterThanOrEqual(main.left); expect(c2.right).toBeLessThanOrEqual(main.right);
+  // fades after scrolling stops
+  await expect(chip).not.toHaveClass(/\bon\b/, { timeout: 4000 });
+  // months: month and year
+  await app.locator('#toolbar [data-groupby="month"]').click();
+  await app.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = 60; });
+  await expect(chip).toHaveText(monthRe(lang));
+  // drawer open: no chip; another view: gone
+  await app.locator('#toolbar [data-groupby="day"]').click();
+  await goView(app, 'all');
+  await expect(app.locator('.tlchip')).toHaveCount(0);
 });
 
 // review shots: desktop he-light and phone he-dark of the ok view with headers and the scrubber
@@ -189,4 +231,13 @@ test('timeline screenshots', async ({ app }, testInfo) => {
   await app.locator('#toolbar [data-hlayout="list"]').click();
   await app.waitForTimeout(300);
   await save('history-list');
+  // the floating date chip while scrolling
+  await goView(app, 'ok');
+  await app.evaluate(() => { const m = document.querySelector('#main'); m.scrollTop = (m.scrollHeight - m.clientHeight) * 0.4; });
+  await expect(app.locator('.tlchip')).toHaveClass(/\bon\b/);
+  await app.waitForTimeout(250);
+  await save('ok-chip');
+  await app.evaluate(() => { document.querySelector('#main').scrollTop = 40; });
+  await app.waitForTimeout(250);
+  await save('ok-chip-top');
 });

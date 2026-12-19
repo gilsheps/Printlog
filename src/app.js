@@ -2099,10 +2099,11 @@ function datePicker(btn) {
 
 // Google Photos-like scrubber on the inline-end side of #main: year labels, a thumb that follows the scroll,
 // a "month year" bubble while scrolling / dragging; drag or tap to jump. Lives only while a timeline view is shown.
-const SC = { el: null, secs: [], raf: 0, hide: 0, drag: false, ro: null, dirty: true, max: 0 };
+const SC = { el: null, chip: null, secs: [], raf: 0, hide: 0, drag: false, ro: null, dirty: true, max: 0 };
 function scrubOff() {
   if (!SC.el) return;
   SC.el.remove(); SC.el = null; SC.secs = [];
+  if (SC.chip) SC.chip.remove(); SC.chip = null;
   clearTimeout(SC.hide); cancelAnimationFrame(SC.raf); SC.raf = 0;
   if (SC.ro) SC.ro.disconnect(); SC.ro = null;
 }
@@ -2112,6 +2113,10 @@ function scrubOn() {
     el.className = 'scrub'; el.hidden = true;
     el.innerHTML = '<div class="sc-years"></div><div class="sc-thumb"></div><div class="sc-bubble"></div>';
     document.body.appendChild(el);
+    // Google Photos-like date chip at the top of the list while scrolling
+    SC.chip = Object.assign(document.createElement('div'), { className: 'tlchip' });
+    SC.chip.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(SC.chip);
     const go = (e) => {
       const r = el.getBoundingClientRect(), th = 40;
       const f = Math.max(0, Math.min(1, (e.clientY - r.top - th / 2) / (r.height - th)));
@@ -2131,8 +2136,9 @@ function scrubFrame() { if (SC.el && !SC.raf) SC.raf = requestAnimationFrame(() 
 function scrubPing() {
   if (!SC.el) return;
   SC.el.classList.add('on');
+  if (SC.chip) SC.chip.classList.add('on');
   clearTimeout(SC.hide);
-  SC.hide = setTimeout(() => { if (SC.el && !SC.drag) SC.el.classList.remove('on'); }, 1200);
+  SC.hide = setTimeout(() => { if (SC.el && !SC.drag) { SC.el.classList.remove('on'); if (SC.chip) SC.chip.classList.remove('on'); } }, 1200);
   scrubFrame();
 }
 function scrubMeasure() {
@@ -2181,6 +2187,15 @@ function scrubUpdate() {
   const b = SC.el.children[2];
   b.textContent = tlBy() === 'year' ? k.slice(0, 4) : tlLabel(k.slice(0, 7));
   b.style.transform = `translateY(${y + 4}px)`;
+  // the chip: the day (or month / year) at the top of the view, under the toolbar and the stuck header
+  const c = SC.chip; if (!c) return;
+  const hh = ($('#grid .tlh[data-tlkey]') || {}).offsetHeight || 0;
+  let ck = SC.secs[0].key;
+  for (const s of SC.secs) { if (s.top <= st + hh + 4) ck = s.key; else break; }
+  const [cy, cm, cd] = ck.split('-').map(Number);
+  c.textContent = cd ? new Date(cy, cm - 1, cd).toLocaleDateString(loc(), { day: 'numeric', month: 'long', ...(cy !== new Date().getFullYear() ? { year: 'numeric' } : {}) }) : tlLabel(ck);
+  c.style.top = top + hh + 'px';
+  c.style.left = mr.left + main.clientWidth / 2 + 'px';
 }
 
 // MakerWorld design of a cloud print: the newest run that carries one (designId is '0' / 0 when none)
