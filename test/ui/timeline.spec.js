@@ -32,6 +32,13 @@ test('ok view: day headers with month headers, grouping by days / months / years
   // every card sits under a header
   const n = await count(app);
   expect(await app.locator('#grid > .card').count()).toBe(n);
+  // a day with one print: on a narrow phone its card fills the row, elsewhere it keeps the grid width
+  const lone = app.locator('#grid .tlh.one + .card').first();
+  if (await lone.count()) {
+    const g = await app.evaluate(() => { const e = document.querySelector('#grid'), cs = getComputedStyle(e); return e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); });
+    const w = (await rect(lone)).width, narrow = (app.viewportSize() || {}).width <= 600;
+    if (narrow) expect(Math.abs(w - g)).toBeLessThan(2); else expect(w).toBeLessThan(g * 0.75);
+  }
 
   await app.locator('#toolbar [data-groupby="month"]').click();
   await expect(app.locator('#toolbar [data-groupby="month"]')).toHaveAttribute('aria-pressed', 'true');

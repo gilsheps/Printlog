@@ -2043,7 +2043,7 @@ function tlGroupHTML(rows) {
   for (const r of rows) {
     const k = tlKey(r.t, by);
     if (by === 'day' && k.slice(0, 7) !== month) { month = k.slice(0, 7); out += `<div class="tlh tlm"><button data-tlset="month:${month}">${esc(tlLabel(month))}</button></div>`; }
-    if (k !== leaf) { leaf = k; out += `<div class="tlh tl-${by}" data-tlkey="${k}"><button data-tlset="${by}:${k}">${esc(tlLabel(k))}</button><span class="tln">${cnt.get(k)}</span></div>`; }
+    if (k !== leaf) { leaf = k; out += `<div class="tlh tl-${by}${cnt.get(k) === 1 ? ' one' : ''}" data-tlkey="${k}"><button data-tlset="${by}:${k}">${esc(tlLabel(k))}</button><span class="tln">${cnt.get(k)}</span></div>`; }
     out += r.html;
   }
   return out;

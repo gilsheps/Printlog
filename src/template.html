@@ -238,6 +238,8 @@ main{overflow:auto;position:relative}
 .tlh.tl-day,.tlh.tl-month,.tlh.tl-year{position:sticky;top:0;z-index:4;background:var(--bg);padding:6px 0 4px;font-weight:600;font-size:14.5px}
 .tlh.tl-month,.tlh.tl-year{font-size:18px;font-weight:700}
 .inbox .tlh{margin:4px 0 0}
+/* phone: a day (or month / year) with one print fills its row instead of leaving half of it empty */
+@media (max-width:600px){.tlh.one+.card{grid-column:1/-1}.tlh.one+.card .thumb{aspect-ratio:16/9}}
 .tln{font-size:12px;color:var(--ink3);font-weight:400}
 .grid:not(.tl-month):not(.tl-year)>.tlh.tl-day+.tlh{margin-top:0}
 @media (min-width:761px){.grid.tl-month{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.grid.tl-year{grid-template-columns:repeat(auto-fill,minmax(136px,1fr))}}
