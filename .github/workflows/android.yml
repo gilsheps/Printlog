@@ -35,7 +35,7 @@ jobs:
           npm ci
           npm ci --prefix mobile
       - name: Quick tests
-        run: node test/unit/run.js
+        run: npm run check  # builds dist/mcp-server.js first; mcp.test.js needs it
       - name: Build web + sync Android project
         working-directory: mobile
         run: |
