@@ -3185,6 +3185,7 @@ async function loadView(path) {
 
     /* ---- assembly: the base plate, and the plates whose parts go into it, animated into place ---- */
     const cutters = parsed.meta.cutters || [];
+    // reduced motion: Assemble opens at the end instead of playing; a click on Play always plays (the user asked for it)
     const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const partsOf = (pid) => parsed.parts.filter((p) => p.plate === pid);
     // The file's own assembly (Bambu's Assembly view, kept by a cut, a split or a STEP import, checked in
@@ -3324,7 +3325,6 @@ async function loadView(path) {
         if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); viewer.recAbort = true; showPlate(a.base); }
         else if (b.id === 'asm-play') {
           if (viewer.asmPlay) { viewer.stopAssembly(); setPlay('stop'); }
-          else if (reduceMotion) { const nt = viewer.asmT >= 1 ? 0 : 1; viewer.setAssemblyT(nt); tick(nt, nt >= 1); if (nt < 1) setPlay('stop'); }
           else { viewer.playAssembly(tick); setPlay('run'); }
         } else if (b.id === 'asm-export') exportVideo(b);
         else if (b.id === 'asm-swap') { a.swap = (a.swap + 1) % Math.max(1, plan.slots.length); redo(); }
@@ -3379,7 +3379,6 @@ async function loadView(path) {
         if (b.id === 'asm-on') { a.on = false; lib.save(); viewer.stopAssembly(); viewer.recAbort = true; showPlate(d.anchor.plate); }
         else if (b.id === 'asm-play') {
           if (viewer.asmPlay) { viewer.stopAssembly(); setPlay('stop'); }
-          else if (reduceMotion) { const nt = viewer.asmT >= 1 ? 0 : 1; viewer.setAssemblyT(nt); tick(nt, nt >= 1); if (nt < 1) setPlay('stop'); }
           else { viewer.playAssembly(tick); setPlay('run'); }
         } else if (b.id === 'asm-export') exportVideo(b);
       };

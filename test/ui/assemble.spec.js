@@ -43,10 +43,11 @@ test('assemble: suggests the base with slots and the plates that fit, pairs them
   await app.locator('[data-asm="2"]').click();
   await expect(app.locator('[data-asm="2"]')).toHaveAttribute('aria-pressed', 'false');
   await expect(status(app)).toHaveText(/^\D*1\D+2\D*$/); // only "plate 1 in slot 2" left
-  // play and the timeline (reduced motion in the tests: play jumps)
+  // play and the timeline (reduced motion in the tests: Play still animates, it was asked for)
   await app.locator('#asm-t').fill('300');
   await app.locator('#asm-play').click();
-  await expect(app.locator('#asm-t')).toHaveValue('1000');
+  await expect(app.locator('#asm-t')).not.toHaveValue('300'); // moving, not a jump
+  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 10000 });
 });
 
 // Assemble only where the file shows how parts go together (slots); no guessing for glued or stacked parts
