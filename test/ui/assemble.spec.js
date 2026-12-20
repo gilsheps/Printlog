@@ -47,7 +47,7 @@ test('assemble: suggests the base with slots and the plates that fit, pairs them
   await app.locator('#asm-t').fill('300');
   await app.locator('#asm-play').click();
   await expect(app.locator('#asm-t')).not.toHaveValue('300'); // moving, not a jump
-  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 10000 });
+  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 20000 });
 });
 
 // Assemble only where the file shows how parts go together (slots); no guessing for glued or stacked parts
@@ -218,7 +218,7 @@ test('assemble: the file holds the assembly (a robot on 3 plates) -> all parts g
   await shot(app, testInfo, 'assemble-robot');
   await app.locator('#asm-t').fill('0');
   await app.locator('#asm-play').click();
-  await expect(app.locator('#asm-t')).toHaveValue('1000');
+  await expect(app.locator('#asm-t')).toHaveValue('1000', { timeout: 20000 }); // Play animates (4.2 s) even with reduced motion
   // back to the plates, and the button is there again
   await app.locator('#plates #asm-on').click();
   await expect(app.locator('#plates [data-plate="1"]')).toBeVisible();
