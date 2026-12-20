@@ -267,6 +267,11 @@ main{overflow:auto;position:relative}
 .scrub.drag~.tlchip{opacity:0}
 .tlchip{position:fixed;z-index:20;transform:translateX(-50%);padding:6px 14px;border-radius:16px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s}
 .tlchip.on{opacity:1}
+/* back to top (bottom of the list, inline-start side) */
+.totop{position:fixed;z-index:19;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;background:var(--panel);color:var(--ink);box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .2s,visibility .2s;cursor:pointer;padding:0}
+.totop.on{opacity:1;visibility:visible;transform:none}
+.totop svg{width:20px;height:20px}
+body:has(#app.side-open) .totop,body:has(.bulkbar) .totop{display:none}
 body:has(#app.side-open) .tlchip,body:has(.scrub[hidden]) .tlchip{display:none}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;cursor:pointer;position:relative;transition:transform .12s,box-shadow .12s,border-color .12s;content-visibility:auto;contain-intrinsic-size:260px}
 .card:hover{box-shadow:var(--shadow);border-color:var(--line2);transform:translateY(-1px)}

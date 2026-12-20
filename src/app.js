@@ -1375,6 +1375,7 @@ function renderShell() {
     </main>
   </div>
   <div id="bulk"></div>
+  <button class="totop" id="totop" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   <div id="modal"></div>`;
 
   $('#q').addEventListener('input', (e) => { S.q = e.target.value; renderGrid(); renderToolbar(); });
@@ -1453,8 +1454,9 @@ function renderShell() {
     renderAll();
   });
   $('#grid').addEventListener('click', onGridClick);
-  $('#main').addEventListener('scroll', () => { if (SC.el) scrubPing(); }, { passive: true });
-  window.addEventListener('resize', () => { if (SC.el) { SC.dirty = true; scrubFrame(); } dpopClose(); });
+  $('#main').addEventListener('scroll', () => { if (SC.el) scrubPing(); toTop(); }, { passive: true });
+  window.addEventListener('resize', () => { if (SC.el) { SC.dirty = true; scrubFrame(); } dpopClose(); toTop(); });
+  $('#totop').addEventListener('click', () => $('#main').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   $('#toolbar').addEventListener('change', (e) => {
     if (e.target.id === 'sort') { S.sort = e.target.value; renderGrid(); }
     if (e.target.id === 'splitp') { lib.data.prefs = { ...(lib.data.prefs || {}), splitPlates: e.target.checked }; lib.save(); renderGrid(); }
@@ -2097,6 +2099,19 @@ function datePicker(btn) {
   d.addEventListener('keydown', (e) => { if (e.key === 'Escape') d.remove(); });
 }
 
+// back to top: shows once the list is scrolled down, at the bottom of #main on its inline-start side
+// (the scrubber is on the inline-end side, the date chip at the top, the selection bar in the middle)
+function toTop() {
+  const b = $('#totop'), m = $('#main'); if (!b || !m) return;
+  const on = m.scrollTop > m.clientHeight * 0.6;
+  b.classList.toggle('on', on);
+  if (!on) return;
+  const r = m.getBoundingClientRect(), rtl = document.documentElement.dir === 'rtl', W = 44;
+  b.style.left = (rtl ? r.right - 16 - W : r.left + 16) + 'px';
+  b.style.top = r.bottom - 16 - W + 'px';
+  const t = _t('חזרה לראש הרשימה'); // set here: the language can change while the app runs
+  if (b.getAttribute('aria-label') !== t) { b.setAttribute('aria-label', t); b.title = t; }
+}
 // Google Photos-like scrubber on the inline-end side of #main: year labels, a thumb that follows the scroll,
 // a "month year" bubble while scrolling / dragging; drag or tap to jump. Lives only while a timeline view is shown.
 const SC = { el: null, chip: null, secs: [], raf: 0, hide: 0, drag: false, ro: null, dirty: true, max: 0 };
