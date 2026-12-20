@@ -8,8 +8,7 @@ const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bott
 test('back to top: appears after scrolling, clear of the scrubber and chip, returns to the top', async ({ app, lang }, info) => {
   await goView(app, 'history');
   const btn = app.locator('#totop');
-  await expect(btn).toBeAttached();
-  await expect(btn).toBeHidden(); // at the top
+  await expect(btn).toBeHidden(); // at the top (not created yet, or hidden)
   // a small scroll is not enough
   await app.evaluate(() => { document.querySelector('#main').scrollTop = 30; });
   await expect(btn).toBeHidden();

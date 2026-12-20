@@ -1375,7 +1375,6 @@ function renderShell() {
     </main>
   </div>
   <div id="bulk"></div>
-  <button class="totop" id="totop" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   <div id="modal"></div>`;
 
   $('#q').addEventListener('input', (e) => { S.q = e.target.value; renderGrid(); renderToolbar(); });
@@ -1456,7 +1455,6 @@ function renderShell() {
   $('#grid').addEventListener('click', onGridClick);
   $('#main').addEventListener('scroll', () => { if (SC.el) scrubPing(); toTop(); }, { passive: true });
   window.addEventListener('resize', () => { if (SC.el) { SC.dirty = true; scrubFrame(); } dpopClose(); toTop(); });
-  $('#totop').addEventListener('click', () => $('#main').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   $('#toolbar').addEventListener('change', (e) => {
     if (e.target.id === 'sort') { S.sort = e.target.value; renderGrid(); }
     if (e.target.id === 'splitp') { lib.data.prefs = { ...(lib.data.prefs || {}), splitPlates: e.target.checked }; lib.save(); renderGrid(); }
@@ -2102,8 +2100,15 @@ function datePicker(btn) {
 // back to top: shows once the list is scrolled down, at the bottom of #main on its inline-start side
 // (the scrubber is on the inline-end side, the date chip at the top, the selection bar in the middle)
 function toTop() {
-  const b = $('#totop'), m = $('#main'); if (!b || !m) return;
+  const m = $('#main'); if (!m) return;
   const on = m.scrollTop > m.clientHeight * 0.6;
+  let b = $('#totop');
+  if (!b) {
+    if (!on) return;
+    b = Object.assign(document.createElement('button'), { id: 'totop', className: 'totop', type: 'button', innerHTML: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>' });
+    b.addEventListener('click', () => m.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+    document.body.appendChild(b);
+  }
   b.classList.toggle('on', on);
   if (!on) return;
   const r = m.getBoundingClientRect(), rtl = document.documentElement.dir === 'rtl', W = 44;
